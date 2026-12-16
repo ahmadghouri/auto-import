@@ -33,6 +33,7 @@ Inspired by [`unplugin-auto-import`](https://github.com/unplugin/unplugin-auto-i
 - **Plain Node.js and Express with no bundler**, through `node --import @ahmadghouri/auto-import/register`.
 - **CommonJS files**: they get `const { x } = require('…')` instead of `import`.
 - **Your own folders**: React components, hooks, services and utils become auto-importable, including old `module.exports` files.
+- **Jest and React Native** through a Babel plugin.
 - **A real parser** (Babel) instead of regular expressions. It knows local variables, function parameters, object keys, JSX tags (`<Button />`, `<motion.div>`) and TypeScript type positions, so it does not add an import that would clash with your own code.
 
 ## Install
@@ -126,6 +127,29 @@ module.exports = { plugins: [AutoImport({ imports: ['react'], dirs: ['src/compon
 
 The same options work for `@ahmadghouri/auto-import/rspack`, `@ahmadghouri/auto-import/rollup`, `@ahmadghouri/auto-import/rolldown` and `@ahmadghouri/auto-import/esbuild`.
 
+### Babel: Jest, React Native, any Babel build
+
+```js
+// babel.config.cjs
+module.exports = {
+  plugins: ['@ahmadghouri/auto-import/babel'],
+}
+```
+
+With no options the plugin reads `auto-import.config.*`, so your app bundler and your tests can share one config. This makes **Jest** work: `babel-jest` runs the plugin, and `jest.mock()` calls are still hoisted above the added imports. React Native (Metro) works the same way. You can also pass options inline: `['@ahmadghouri/auto-import/babel', { imports: ['react'], dirs: ['src/components'] }]`.
+
+### One config file for everything
+
+Every integration accepts options inline. If you call it **without options** (`AutoImport()`, `withAutoImport()`, the Babel plugin, the Node.js loader, the CLI), it reads `auto-import.config.{ts,mts,js,mjs,cjs,json}` or the `"auto-import"` field in package.json from the project root:
+
+```js
+// auto-import.config.js
+export default {
+  imports: ['react', 'react-router'],
+  dirs: ['src/components', 'src/hooks'],
+}
+```
+
 ### CLI: write the types without running anything
 
 ```bash
@@ -187,7 +211,7 @@ Every file in these folders is read, and these exports become auto-importable:
 | `export default () => …` in `user-avatar.tsx` | `UserAvatar` (from the file name; `.jsx`/`.tsx` files and capitalised names give PascalCase) |
 | `export default …` in `Card/index.tsx` | `Card` (from the folder name) |
 | `export default …` in `user.service.ts` | `userService` |
-| `module.exports = { createUser, getUser }` | `createUser`, `getUser` |
+| `module.exports = { createUser, getUser }` in `user.service.js` | `createUser`, `getUser`, and `userService` (the whole object, for `userService.createUser()` style code) |
 | `module.exports = function connect() {}` | `connect` |
 | `exports.port = 3000` | `port` |
 
@@ -230,6 +254,7 @@ Use it to import things explicitly from one place (`import { Button, useState } 
    - webpack/Rspack: rescans on every rebuild.
    - Turbopack: rescans at most once a second.
    - Node.js: scans once at startup (`node --watch` restarts on changes).
+   - Babel: rescans at most once a second.
 
 ## Limitations
 

@@ -14,7 +14,10 @@
     "rspack",
     "esbuild",
     "express",
-    "nodejs"
+    "nodejs",
+    "babel-plugin",
+    "jest",
+    "react-native"
   ],
   "license": "MIT",
   "author": "Muhammad Ahmad (https://github.com/ahmadghouri)",
@@ -118,6 +121,16 @@
         "default": "./dist/turbopack-loader.cjs"
       }
     },
+    "./babel": {
+      "import": {
+        "types": "./dist/babel.d.mts",
+        "default": "./dist/babel.mjs"
+      },
+      "require": {
+        "types": "./dist/babel.d.cts",
+        "default": "./dist/babel.cjs"
+      }
+    },
     "./register": {
       "types": "./dist/register.d.mts",
       "default": "./dist/register.mjs"
@@ -155,9 +168,12 @@
     "unplugin": "^3.8.0"
   },
   "devDependencies": {
+    "@babel/core": "^7.29.20",
+    "@babel/preset-env": "^7.29.20",
     "@types/node": "^26.6.12",
     "@types/picomatch": "^4.0.3",
     "@types/react": "^19.3.4",
+    "babel-plugin-jest-hoist": "^30.5.0",
     "express": "^5.3.0",
     "react": "^19.3.1",
     "tsdown": "^0.22.14",

@@ -1,8 +1,11 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { join, resolve } from 'node:path'
 import { createUnplugin, type UnpluginFactory, type UnpluginInstance } from 'unplugin'
-import { changedNames, namesPattern, AutoImportContext, snapshot } from './core/context'
+import { loadConfigSync } from './core/config'
+import { AutoImportContext, changedNames, namesPattern, snapshot } from './core/context'
 import type { Options } from './core/types'
+import { slash } from './core/utils'
 
 interface ViteModuleNode { file?: string | null }
 interface ViteModuleGraph {
@@ -10,8 +13,27 @@ interface ViteModuleGraph {
   invalidateModule: (mod: any) => void
 }
 
-export const unpluginFactory: UnpluginFactory<Options | undefined> = (options = {}) => {
-  let ctx = new AutoImportContext(options)
+/** Is `spec` an installed package (not an alias like `@/config/env`)? */
+function isInstalled(spec: string, root: string): boolean {
+  const parts = spec.split('/')
+  const name = spec.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]!
+  const paths = createRequire(`${root}/package.json`).resolve.paths(name) ?? []
+  return paths.some(dir => existsSync(join(dir, name, 'package.json')))
+}
+
+export const unpluginFactory: UnpluginFactory<Options | undefined> = (rawOptions) => {
+  // No options: read auto-import.config.* (shared with the Babel plugin and the CLI).
+  const optionsFor = (root: string): Options => {
+    if (rawOptions)
+      return { ...rawOptions, root: rawOptions.root ?? root }
+    const { configFile: _configFile, ...fromFile } = loadConfigSync(root)
+    return fromFile
+  }
+  let ctx = new AutoImportContext(optionsFor(process.cwd()))
+  const useRoot = (root: string): void => {
+    if (!rawOptions?.root && ctx.root !== slash(resolve(root)))
+      ctx = new AutoImportContext(optionsFor(root))
+  }
 
   return {
     name: 'auto-import',
@@ -33,27 +55,19 @@ export const unpluginFactory: UnpluginFactory<Options | undefined> = (options = 
     },
 
     vite: {
-      config(_config, env) {
+      config(config, env) {
+        useRoot(config.root ? resolve(config.root) : process.cwd())
+        ctx.refreshIfNeeded()
         // Pre-bundle the packages we inject, so Vite does not discover them late and reload the page.
         if (env.command !== 'serve')
           return
-        const req = createRequire(`${ctx.root}/package.json`)
         const include = [...new Set(ctx.entries.filter(e => !e.file && !e.type && !e.from.startsWith('node:')).map(e => e.from))]
-          .filter((spec) => {
-            try {
-              req.resolve(spec)
-              return true
-            }
-            catch {
-              return false
-            }
-          })
+          .filter(spec => isInstalled(spec, ctx.root))
         return include.length ? { optimizeDeps: { include } } : undefined
       },
 
       configResolved(config) {
-        if (!options.root && ctx.root !== config.root.replace(/\\/g, '/'))
-          ctx = new AutoImportContext({ ...options, root: config.root })
+        useRoot(config.root)
         ctx.refreshIfNeeded()
       },
 

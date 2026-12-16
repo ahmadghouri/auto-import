@@ -21,6 +21,7 @@ export default defineConfig([
       'rspack': 'src/rspack.ts',
       'next': 'src/next.ts',
       'turbopack-loader': 'src/turbopack-loader.ts',
+      'babel': 'src/babel.ts',
     },
     // CommonJS too: next.config.js and loaders are often loaded with require().
     format: ['esm', 'cjs'],

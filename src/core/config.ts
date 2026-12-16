@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import type { Options } from './types'
 
 export const CONFIG_FILES: readonly string[] = [
@@ -12,31 +12,40 @@ export const CONFIG_FILES: readonly string[] = [
   'auto-import.config.json',
 ]
 
+export type LoadedConfig = Options & { root: string, configFile: string | null }
+
+function withRoot(options: Options, root: string, configFile: string | null): LoadedConfig {
+  return { ...options, root: options.root ? resolve(root, options.root) : root, configFile }
+}
+
 /**
- * Options for the Node.js loader and the CLI, from `auto-import.config.*`
- * or the `"auto-import"` field of package.json.
+ * Options from `auto-import.config.*` or the `"auto-import"` field of package.json.
+ *
+ * Synchronous, so Babel plugins and loaders can use it too: `.js`/`.mjs` config files are
+ * ES modules loaded with `require()` (Node.js 22.12+), `.ts`/`.mts` use Node's type stripping.
+ * A config file must not use top-level await.
  */
-export async function loadConfig(root: string = process.cwd()): Promise<Options & { root: string, configFile: string | null }> {
+export function loadConfigSync(root: string = process.cwd()): LoadedConfig {
   for (const name of CONFIG_FILES) {
     const file = resolve(root, name)
     if (!existsSync(file))
       continue
-    let options: Options
-    if (name.endsWith('.json')) {
-      options = JSON.parse(readFileSync(file, 'utf8'))
-    }
-    else {
-      const mod = await import(pathToFileURL(file).href)
-      options = mod.default ?? mod
-    }
-    return { ...options, root: options.root ? resolve(root, options.root) : root, configFile: file }
+    if (name.endsWith('.json'))
+      return withRoot(JSON.parse(readFileSync(file, 'utf8')), root, file)
+    const mod = createRequire(file)(file)
+    return withRoot(mod?.default ?? mod, root, file)
   }
 
   const pkgFile = resolve(root, 'package.json')
   if (existsSync(pkgFile)) {
     const field = JSON.parse(readFileSync(pkgFile, 'utf8'))['auto-import'] as Options | undefined
     if (field)
-      return { ...field, root: field.root ? resolve(root, field.root) : root, configFile: pkgFile }
+      return withRoot(field, root, pkgFile)
   }
   return { root, configFile: null }
+}
+
+/** Same as `loadConfigSync`, for callers that prefer a promise. */
+export async function loadConfig(root: string = process.cwd()): Promise<LoadedConfig> {
+  return loadConfigSync(root)
 }

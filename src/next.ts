@@ -1,3 +1,4 @@
+import { loadConfigSync } from './core/config'
 import { AutoImportContext } from './core/context'
 import { SOURCE_EXTENSIONS } from './core/scan'
 import { serializeOptions } from './core/serialize'
@@ -10,7 +11,9 @@ type NextConfigInput = NextConfigObject | NextConfigFunction
 
 const LOADER = '@ahmadghouri/auto-import/turbopack-loader'
 
-function apply(config: NextConfigObject, options: Options): NextConfigObject {
+function apply(config: NextConfigObject, explicit: Options | undefined): NextConfigObject {
+  // No options: read auto-import.config.* from the project root.
+  const { configFile: _configFile, ...options }: Options & { configFile?: string | null } = explicit ?? loadConfigSync(process.cwd())
   // Next.js projects are TypeScript (or jsconfig) projects, so the .d.ts is on by default.
   const resolved: Options = { ...options, root: options.root ?? process.cwd(), dts: options.dts ?? true }
 
@@ -53,7 +56,7 @@ function apply(config: NextConfigObject, options: Options): NextConfigObject {
  *
  * With Turbopack the options are sent to the loader as JSON: use strings and RegExps, not functions.
  */
-export function withAutoImport(options: Options = {}): <T extends NextConfigInput>(nextConfig?: T) => T {
+export function withAutoImport(options?: Options): <T extends NextConfigInput>(nextConfig?: T) => T {
   return <T extends NextConfigInput>(nextConfig: T = {} as T): T => {
     if (typeof nextConfig === 'function') {
       const wrapped: NextConfigFunction = async (phase, context) => apply(await nextConfig(phase, context), options)

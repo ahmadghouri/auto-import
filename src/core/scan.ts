@@ -164,8 +164,23 @@ function isModuleExports(node: Node): boolean {
     && propertyName(node.property, node.computed) === 'exports'
 }
 
-/** CommonJS: `module.exports = …`, `module.exports.x = …`, `exports.x = …`. */
+/**
+ * CommonJS: `module.exports = …`, `module.exports.x = …`, `exports.x = …`.
+ *
+ * When a file exports an object of names, the whole object is also available under
+ * the file's name, for the common `const sessionService = require('./session.service')`
+ * style: `sessionService.revoke()` works as well as plain `revoke()`.
+ */
 function scanCjs(body: Node[], file: string): ScannedExport[] {
+  const out = scanCjsNames(body, file)
+  const exportsObject = out.length > 0 && out.every(e => e.name !== 'default')
+  const fileName = exportsObject ? nameFromFile(file) : null
+  if (fileName)
+    out.push({ name: 'default', as: fileName })
+  return out
+}
+
+function scanCjsNames(body: Node[], file: string): ScannedExport[] {
   const out: ScannedExport[] = []
   for (const stmt of body) {
     if (stmt.type !== 'ExpressionStatement' || stmt.expression.type !== 'AssignmentExpression')

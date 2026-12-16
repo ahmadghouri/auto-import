@@ -89,7 +89,7 @@ describe('node --import @ahmadghouri/auto-import/register', () => {
 
   it('the CLI writes the same files without running the app', () => {
     const out = execFileSync(process.execPath, [join(dist, 'cli.mjs')], { cwd: project.root, encoding: 'utf8' })
-    expect(out).toMatch(/\[auto-import\] \d+ names \(3 from your dirs/)
+    expect(out).toMatch(/\[auto-import\] \d+ names \(4 from your dirs/)
     expect(out).toMatch(/up to date\s+src[\\/]auto-imports\.d\.ts/)
   })
 })

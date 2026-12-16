@@ -49,6 +49,16 @@ function outputPath(
   return slash(isAbsolute(file) ? file : resolve(root, file))
 }
 
+export interface ImportPlan {
+  file: string
+  format: ModuleFormat
+  /** The import/require statements, on one line. */
+  statements: string
+  insertAt: number
+  insertPrefix: string
+  injected: string[]
+}
+
 export interface TransformOptions {
   /** Module format of the file, when the caller knows it (Node.js loader). Otherwise detected from the code. */
   format?: ModuleFormat
@@ -217,6 +227,23 @@ export class AutoImportContext {
    * Imports go on the first line (after any hashbang or 'use client'), so line numbers do not move.
    */
   transform(code: string, id: string, options: TransformOptions = {}): TransformResult | null {
+    const plan = this.plan(code, id, options)
+    if (!plan)
+      return null
+    const s = new MagicString(code)
+    s.appendLeft(plan.insertAt, plan.insertPrefix + plan.statements)
+    return {
+      code: s.toString(),
+      map: s.generateMap({ source: plan.file, includeContent: true, hires: 'boundary' }),
+      injected: plan.injected,
+    }
+  }
+
+  /**
+   * Work out which imports a file is missing, without changing the code.
+   * Used by `transform`, and by the Babel plugin, which inserts the statements as AST nodes.
+   */
+  plan(code: string, id: string, options: TransformOptions = {}): ImportPlan | null {
     if (this.signature === null)
       this.refresh()
     if (!this.pattern || !this.pattern.test(code))
@@ -242,13 +269,12 @@ export class AutoImportContext {
 
     missing.sort((a, b) => (a.as < b.as ? -1 : 1))
     const format = options.format ?? detectFormat(file, analysis)
-    const statements = buildImports(missing, importer, format)
-
-    const s = new MagicString(code)
-    s.appendLeft(analysis.insertAt, analysis.insertPrefix + statements)
     return {
-      code: s.toString(),
-      map: s.generateMap({ source: file, includeContent: true, hires: 'boundary' }),
+      file,
+      format,
+      statements: buildImports(missing, importer, format),
+      insertAt: analysis.insertAt,
+      insertPrefix: analysis.insertPrefix,
       injected: missing.map(e => e.as),
     }
   }

@@ -68,9 +68,9 @@ describe('scanFile', () => {
 
   it('reads CommonJS exports', () => {
     const scan = (file: string) => scanFile(join(project.root, file)).map(e => `${e.as}:${e.name}:${e.format}`)
-    expect(scan('src/services/user.service.cjs')).toEqual(['createUser:createUser:cjs', 'getUser:getUser:cjs'])
+    expect(scan('src/services/user.service.cjs')).toEqual(['createUser:createUser:cjs', 'getUser:getUser:cjs', 'userService:default:cjs'])
     expect(scan('src/services/db.cjs')).toEqual(['connect:default:cjs'])
-    expect(scan('src/services/config.cjs')).toEqual(['port:port:cjs', 'host:host:cjs'])
+    expect(scan('src/services/config.cjs')).toEqual(['port:port:cjs', 'host:host:cjs', 'config:default:cjs'])
   })
 })
 
@@ -80,7 +80,7 @@ describe('dirs', () => {
 
   it('collects names from folders, ignoring tests and barrels', () => {
     const fromDirs = ctx.entries.filter(e => e.file).map(e => e.as)
-    expect(fromDirs).toEqual(['Button', 'Card', 'CardHeader', 'UserAvatar', 'connect', 'createUser', 'formatPrice', 'getUser', 'host', 'port', 'renamedLocal', 'slugify', 'useToggle'])
+    expect(fromDirs).toEqual(['Button', 'Card', 'CardHeader', 'UserAvatar', 'config', 'connect', 'createUser', 'formatPrice', 'getUser', 'host', 'port', 'renamedLocal', 'slugify', 'useToggle', 'userService'])
   })
 
   it('injects relative imports with real extensions', () => {
