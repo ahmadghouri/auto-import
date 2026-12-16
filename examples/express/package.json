@@ -1,0 +1,20 @@
+{
+  "name": "auto-import-example-express",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch --import @ahmadghouri/auto-import/register src/server.ts",
+    "start": "node --import @ahmadghouri/auto-import/register src/server.ts",
+    "types": "auto-import",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "@ahmadghouri/auto-import": "file:../.."
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}

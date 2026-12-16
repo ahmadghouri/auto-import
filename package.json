@@ -1,0 +1,168 @@
+{
+  "name": "@ahmadghouri/auto-import",
+  "version": "0.1.0",
+  "description": "auto-import by ahmadghouri: use components, hooks and helpers without writing import statements. React, Next.js (Turbopack + webpack), Vite, and plain Node.js/Express.",
+  "keywords": [
+    "auto-import",
+    "import",
+    "unplugin",
+    "react",
+    "nextjs",
+    "turbopack",
+    "vite",
+    "webpack",
+    "rspack",
+    "esbuild",
+    "express",
+    "nodejs"
+  ],
+  "license": "MIT",
+  "author": "Muhammad Ahmad (https://github.com/ahmadghouri)",
+  "homepage": "https://github.com/ahmadghouri/auto-import#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ahmadghouri/auto-import.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ahmadghouri/auto-import/issues"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./vite": {
+      "import": {
+        "types": "./dist/vite.d.mts",
+        "default": "./dist/vite.mjs"
+      },
+      "require": {
+        "types": "./dist/vite.d.cts",
+        "default": "./dist/vite.cjs"
+      }
+    },
+    "./webpack": {
+      "import": {
+        "types": "./dist/webpack.d.mts",
+        "default": "./dist/webpack.mjs"
+      },
+      "require": {
+        "types": "./dist/webpack.d.cts",
+        "default": "./dist/webpack.cjs"
+      }
+    },
+    "./rollup": {
+      "import": {
+        "types": "./dist/rollup.d.mts",
+        "default": "./dist/rollup.mjs"
+      },
+      "require": {
+        "types": "./dist/rollup.d.cts",
+        "default": "./dist/rollup.cjs"
+      }
+    },
+    "./rolldown": {
+      "import": {
+        "types": "./dist/rolldown.d.mts",
+        "default": "./dist/rolldown.mjs"
+      },
+      "require": {
+        "types": "./dist/rolldown.d.cts",
+        "default": "./dist/rolldown.cjs"
+      }
+    },
+    "./esbuild": {
+      "import": {
+        "types": "./dist/esbuild.d.mts",
+        "default": "./dist/esbuild.mjs"
+      },
+      "require": {
+        "types": "./dist/esbuild.d.cts",
+        "default": "./dist/esbuild.cjs"
+      }
+    },
+    "./rspack": {
+      "import": {
+        "types": "./dist/rspack.d.mts",
+        "default": "./dist/rspack.mjs"
+      },
+      "require": {
+        "types": "./dist/rspack.d.cts",
+        "default": "./dist/rspack.cjs"
+      }
+    },
+    "./next": {
+      "import": {
+        "types": "./dist/next.d.mts",
+        "default": "./dist/next.mjs"
+      },
+      "require": {
+        "types": "./dist/next.d.cts",
+        "default": "./dist/next.cjs"
+      }
+    },
+    "./turbopack-loader": {
+      "import": {
+        "types": "./dist/turbopack-loader.d.mts",
+        "default": "./dist/turbopack-loader.mjs"
+      },
+      "require": {
+        "types": "./dist/turbopack-loader.d.cts",
+        "default": "./dist/turbopack-loader.cjs"
+      }
+    },
+    "./register": {
+      "types": "./dist/register.d.mts",
+      "default": "./dist/register.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.cts",
+  "bin": {
+    "auto-import": "./dist/cli.mjs"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.15"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "node -e \"require(`node:fs`).rmSync(`dist`,{recursive:true,force:true})\" && tsdown --log-level warn",
+    "dev": "tsdown --watch",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "prepublishOnly": "npm run typecheck && npm run test && npm run build",
+    "pretest": "npm run build"
+  },
+  "dependencies": {
+    "@babel/parser": "^8.1.8",
+    "magic-string": "^1.5.0",
+    "picomatch": "^4.0.7",
+    "tinyglobby": "^0.2.17",
+    "unplugin": "^3.8.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/picomatch": "^4.0.3",
+    "@types/react": "^19.3.4",
+    "express": "^5.3.0",
+    "react": "^19.3.1",
+    "tsdown": "^0.22.14",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4",
+    "vitest": "^4.1.12"
+  }
+}

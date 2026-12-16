@@ -1,0 +1,83 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { build, createServer } from 'vite'
+import { afterAll, describe, expect, it, vi } from 'vitest'
+import AutoImport from '../src/vite'
+import { fixture } from './helpers'
+
+const project = fixture('vite', {
+  'tsconfig.json': '{}',
+  'index.html': '<div id="app"></div><script type="module" src="/src/main.tsx"></script>',
+  'src/main.tsx': [
+    `const root = document.getElementById('app')!`,
+    `export function App() {`,
+    `  const [count] = useState(PRICE)`,
+    `  return <Card title="hello"><Button onClick={() => console.log(formatPrice(count))} /></Card>`,
+    `}`,
+    `console.log(root, <App />)`,
+  ].join('\n'),
+  'src/components/Button.tsx': `export default function Button(p: { onClick: () => void }) { return <button onClick={p.onClick}>BUTTON_MARKER</button> }`,
+  'src/components/Card.tsx': `export const Card = (p: { title: string, children?: ReactNode }) => <section data-title={p.title}>{p.children}</section>`,
+  'src/utils/money.ts': `export const PRICE = 42\nexport function formatPrice(n: number) { return 'FORMAT_MARKER' + n }`,
+})
+
+afterAll(() => project.cleanup())
+
+describe('vite plugin', () => {
+  it('builds a React app with no import statements', async () => {
+    const result = await build({
+      root: project.root,
+      configFile: false,
+      logLevel: 'silent',
+      plugins: [AutoImport({ imports: ['react'], dirs: ['src/components', 'src/utils'] })],
+      build: {
+        write: false,
+        minify: false,
+        rollupOptions: { external: [/^react/] },
+      },
+    })
+    const outputs = (Array.isArray(result) ? result : [result]) as Array<{ output: Array<{ type: string, code?: string }> }>
+    const code = outputs.flatMap(r => r.output).filter(c => c.type === 'chunk').map(c => c.code).join('\n')
+
+    // Local components and helpers were bundled in…
+    expect(code).toContain('BUTTON_MARKER')
+    expect(code).toContain('FORMAT_MARKER')
+    expect(code).toContain('data-title')
+    // …and React's useState was imported from the package.
+    expect(code).toMatch(/import \{[^}]*useState[^}]*\} from "react"/)
+
+    // Types were written for the editor.
+    const dts = readFileSync(join(project.root, 'src/auto-imports.d.ts'), 'utf8')
+    expect(dts).toContain(`const Button: typeof import('./components/Button.js') extends { default: infer D } ? D : typeof import('./components/Button.js')`)
+  })
+
+  it('dev server: a component added while running is picked up', async () => {
+    const server = await createServer({
+      root: project.root,
+      configFile: false,
+      logLevel: 'silent',
+      server: { port: 0, ws: false },
+      optimizeDeps: { noDiscovery: true, include: [] },
+      plugins: [AutoImport({ imports: ['react'], dirs: ['src/components', 'src/utils'] })],
+    })
+    try {
+      const first = await server.transformRequest('/src/main.tsx')
+      expect(first?.code).toMatch(/import Button from "\/src\/components\/Button\.tsx"|components\/Button\.tsx/)
+
+      project.write('src/Uses.tsx', `export const Uses = () => <Badge />\n`)
+      const before = await server.transformRequest('/src/Uses.tsx')
+      expect(before?.code).not.toContain('Badge.tsx')
+
+      project.write('src/components/Badge.tsx', `export const Badge = () => <i>BADGE</i>\n`)
+      await vi.waitFor(() => {
+        expect(readFileSync(join(project.root, 'src/auto-imports.d.ts'), 'utf8')).toContain('const Badge:')
+      }, { timeout: 10_000, interval: 100 })
+
+      const after = await server.transformRequest('/src/Uses.tsx')
+      expect(after?.code).toContain('components/Badge.tsx')
+    }
+    finally {
+      await server.close()
+    }
+  })
+})
