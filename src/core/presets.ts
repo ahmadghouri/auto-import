@@ -80,10 +80,18 @@ const reactRouter: ImportsGroup[] = [
   {
     from: 'react-router',
     imports: [
+      'BrowserRouter',
+      'HashRouter',
       'Link',
+      'MemoryRouter',
       'NavLink',
       'Navigate',
       'Outlet',
+      'Route',
+      'RouterProvider',
+      'Routes',
+      'createBrowserRouter',
+      'createMemoryRouter',
       'redirect',
       'useActionData',
       'useFetcher',

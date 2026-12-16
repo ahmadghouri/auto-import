@@ -46,7 +46,7 @@ export interface Options {
    */
   imports?: readonly ImportsOption[]
   /**
-   * Folders (or globs) whose exports become auto-importable.
+   * Folders, single files or globs whose exports become auto-importable.
    * A plain folder is scanned recursively.
    * @example ['src/components', 'src/hooks', 'src/utils']
    */

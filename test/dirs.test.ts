@@ -183,6 +183,14 @@ describe('dirs', () => {
     rmSync(join(project.root, 'src/hooks/useId.ts'))
   })
 
+  it('accepts a single file in dirs', () => {
+    const c = new AutoImportContext({ root: project.root, dts: false, dirs: ['src/hooks/useToggle.ts'] })
+    c.refresh()
+    expect(c.entries.map(e => e.as)).toEqual(['useToggle'])
+    expect(c.isDirFile(`${project.root}/src/hooks/useToggle.ts`)).toBe(true)
+    expect(c.isDirFile(`${project.root}/src/utils/format.ts`)).toBe(false)
+  })
+
   it('does not write files that are switched off', () => {
     const c = new AutoImportContext({ root: project.root, dts: 'types/custom.d.ts', imports: ['react'] })
     c.refresh()

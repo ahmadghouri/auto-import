@@ -164,7 +164,7 @@ The CLI reads the same `auto-import.config.*` file as the Node.js loader.
 | Option | Default | |
 | --- | --- | --- |
 | `imports` | `[]` | Presets and your own maps, see below |
-| `dirs` | `[]` | Folders (or globs) whose exports become auto-importable. Folders are scanned recursively. |
+| `dirs` | `[]` | Folders, single files (`src/app.js`) or globs whose exports become auto-importable. Folders are scanned recursively; `!pattern` excludes. |
 | `dts` | `true` if there is a tsconfig/jsconfig or TypeScript is installed | Path of the global type file. `true` = `src/auto-imports.d.ts`, or `auto-imports.d.ts` when there is no `src` folder |
 | `registry` | `false` | Also write a normal module that re-exports everything, see below |
 | `eslintGlobals` | `false` | Write `{ "globals": { … } }` for ESLint's `no-undef`. `true` = `.eslint-auto-import.json` |
@@ -193,7 +193,7 @@ Presets:
 | --- | --- |
 | `react` | Every hook (`useState`, `useEffect`, `useRef`, `useMemo`, `useCallback`, `useContext`, `useReducer`, `use`, `useActionState`, `useOptimistic`, …), `Suspense`, `Fragment`, `StrictMode`, `memo`, `forwardRef`, `lazy`, `createContext`, … and the types `ReactNode`, `FC`, `PropsWithChildren`, `ComponentProps`, `CSSProperties`, … |
 | `react-dom` | `createPortal`, `flushSync`, `useFormStatus` |
-| `react-router` | `Link`, `NavLink`, `Navigate`, `Outlet`, `useNavigate`, `useParams`, `useLocation`, `useSearchParams`, `useLoaderData`, … |
+| `react-router` | `BrowserRouter`, `MemoryRouter`, `Routes`, `Route`, `RouterProvider`, `createBrowserRouter`, `Link`, `NavLink`, `Navigate`, `Outlet`, `useNavigate`, `useParams`, `useLocation`, `useSearchParams`, `useLoaderData`, … |
 | `next` | `Link`, `Script`, `dynamic`, `useRouter`, `usePathname`, `useSearchParams`, `useParams`, `redirect`, `notFound`, `cookies`, `headers`, `NextResponse`, `after` and the types `Metadata`, `Viewport`, `NextRequest` |
 | `express` | `express` (default import), `Router` and the types `NextFunction`, `RequestHandler`, `ErrorRequestHandler` |
 | `node` | `join`, `resolve`, `dirname`, `basename`, `extname`, `relative`, `readFile`, `writeFile`, `mkdir`, `readdir`, `stat`, `rm`, `existsSync`, `fileURLToPath`, `pathToFileURL`, `randomUUID`, `createHash` |

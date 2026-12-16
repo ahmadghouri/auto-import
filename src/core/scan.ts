@@ -17,6 +17,8 @@ const DEFAULT_IGNORE = [
 ]
 
 const GLOB_MAGIC = /[*?{}[\]!]/
+/** `src/app.js`: one file, not a folder. */
+const SINGLE_FILE = new RegExp(`\\.(?:${SOURCE_EXTENSIONS.join('|')})$`)
 
 /** Turn `dirs` into glob patterns: a plain folder becomes `folder/**\/*.{js,ts,…}`. */
 export function dirsToGlobs(dirs: readonly string[]): { patterns: string[], ignore: string[] } {
@@ -26,7 +28,7 @@ export function dirsToGlobs(dirs: readonly string[]): { patterns: string[], igno
     const dir = slash(raw).replace(/\/+$/, '').replace(/^\.\//, '')
     if (dir.startsWith('!'))
       ignore.push(dir.slice(1))
-    else if (GLOB_MAGIC.test(dir))
+    else if (GLOB_MAGIC.test(dir) || SINGLE_FILE.test(dir))
       patterns.push(dir)
     else
       patterns.push(`${dir}/**/*.{${SOURCE_EXTENSIONS.join(',')}}`)
