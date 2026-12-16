@@ -37,6 +37,19 @@ export type PresetName =
 
 export type ImportsOption = PresetName | ImportsMap | ImportsGroup
 
+/** One `dirs` entry: a folder, file or glob, or one with options. */
+export type DirOption = string | {
+  /** Folder, single file or glob, the same as a plain string entry. */
+  path: string
+  /**
+   * Make each file available only as one object named after the file
+   * (`auth.service.js` → `authService`), not its single exports.
+   * Use it for folders whose files export the same names, like controllers and services.
+   * ES modules come in as `import * as authService`, CommonJS as `require()`.
+   */
+  namespace?: boolean
+}
+
 export interface Options {
   /** Project root. Defaults to the bundler's root, or `process.cwd()`. */
   root?: string
@@ -48,9 +61,9 @@ export interface Options {
   /**
    * Folders, single files or globs whose exports become auto-importable.
    * A plain folder is scanned recursively.
-   * @example ['src/components', 'src/hooks', 'src/utils']
+   * @example ['src/components', 'src/hooks', { path: 'src/services', namespace: true }]
    */
-  dirs?: readonly string[]
+  dirs?: readonly DirOption[]
   /**
    * Where to write the global type declarations.
    * `true` = `src/auto-imports.d.ts` (or `auto-imports.d.ts` without a `src` folder).

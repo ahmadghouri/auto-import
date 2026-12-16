@@ -3,6 +3,7 @@ import type { Options } from './core/types'
 export { AutoImportContext } from './core/context'
 export { presetNames, presets } from './core/presets'
 export type {
+  DirOption,
   FilterPattern,
   ImportEntry,
   ImportItem,

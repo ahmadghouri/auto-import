@@ -55,6 +55,15 @@ describe('babel plugin', () => {
     expect(requireAt).toBeGreaterThan(mockAt)
   })
 
+  it('follows the caller for files with no import, export or require', () => {
+    const jest = babel(`test('a', () => sessionService.list())`, 'src/b.test.js', { caller: { name: 'babel-jest', supportsStaticESM: false } })
+    expect(jest).toMatch(/^const sessionService = require\("\.\/services\/session\.service\.cjs"\);/)
+    const bundler = babel(`test('a', () => sessionService.list())`, 'src/c.test.js', { caller: { name: 'babel-loader', supportsStaticESM: true } })
+    expect(bundler).toMatch(/^import sessionService from "\.\/services\/session\.service\.cjs";/)
+    // No caller information: the fixture's package.json says "type": "module".
+    expect(babel(`sessionService.list()`, 'src/d.js')).toMatch(/^import sessionService/)
+  })
+
   it('leaves files without auto-imported names alone', () => {
     expect(babel(`export const x = 1`, 'src/x.js')).toBe('export const x = 1;')
   })

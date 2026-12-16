@@ -9,12 +9,15 @@
  *   // or: plugins: [['@ahmadghouri/auto-import/babel', { imports: ['react'], dirs: ['src/components'] }]]
  * }
  */
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { loadConfigSync } from './core/config'
 import { AutoImportContext } from './core/context'
-import type { Options } from './core/types'
+import type { ModuleFormat, Options } from './core/types'
 
 interface BabelApi {
   template: { statements: { ast: (code: string) => unknown[] } }
+  caller?: <T>(read: (caller: { supportsStaticESM?: boolean } | undefined) => T) => T
 }
 
 interface BabelState {
@@ -45,7 +48,29 @@ function getContext(options: Options, cwd: string): AutoImportContext {
   return ctx
 }
 
+const packageTypes = new Map<string, ModuleFormat>()
+
+/** What Node.js would load a `.js` file as: the `type` of the nearest package.json. */
+function packageFormat(file: string): ModuleFormat {
+  const dir = dirname(file)
+  let format = packageTypes.get(dir)
+  if (format)
+    return format
+  let type: unknown
+  try {
+    type = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).type
+  }
+  catch {}
+  const parent = dirname(dir)
+  format = type !== undefined || parent === dir ? (type === 'module' ? 'esm' : 'cjs') : packageFormat(join(parent, 'x'))
+  packageTypes.set(dir, format)
+  return format
+}
+
 export default function autoImportBabelPlugin(api: BabelApi, options: Options = {}): { name: string, visitor: Record<string, (path: ProgramPath, state: BabelState) => void> } {
+  // A file with no import/export/require (a test file, say) is loaded the way the caller
+  // runs code: babel-jest says CommonJS unless Jest runs native ESM, bundlers say ESM.
+  const supportsEsm = api.caller?.(caller => caller?.supportsStaticESM)
   return {
     name: 'auto-import',
     visitor: {
@@ -57,7 +82,8 @@ export default function autoImportBabelPlugin(api: BabelApi, options: Options = 
         if (!ctx.shouldTransform(file))
           return
         ctx.refreshIfNeeded()
-        const plan = ctx.plan(state.file.code, file)
+        const defaultFormat = supportsEsm === undefined ? packageFormat(file) : supportsEsm ? 'esm' : 'cjs'
+        const plan = ctx.plan(state.file.code, file, { defaultFormat })
         if (plan)
           path.unshiftContainer('body', api.template.statements.ast(plan.statements))
       },

@@ -138,6 +138,8 @@ module.exports = {
 
 With no options the plugin reads `auto-import.config.*`, so your app bundler and your tests can share one config. This makes **Jest** work: `babel-jest` runs the plugin, and `jest.mock()` calls are still hoisted above the added imports. React Native (Metro) works the same way. You can also pass options inline: `['@ahmadghouri/auto-import/babel', { imports: ['react'], dirs: ['src/components'] }]`.
 
+A file with no `import`, `export`, `require` or `module.exports` (a test file whose imports are all automatic, say) gets the module style its caller runs: `require()` under `babel-jest`, `import` under bundlers and Jest's native ESM mode. Without caller information the nearest `package.json` `"type"` decides.
+
 ### One config file for everything
 
 Every integration accepts options inline. If you call it **without options** (`AutoImport()`, `withAutoImport()`, the Babel plugin, the Node.js loader, the CLI), it reads `auto-import.config.{ts,mts,js,mjs,cjs,json}` or the `"auto-import"` field in package.json from the project root:
@@ -164,7 +166,7 @@ The CLI reads the same `auto-import.config.*` file as the Node.js loader.
 | Option | Default | |
 | --- | --- | --- |
 | `imports` | `[]` | Presets and your own maps, see below |
-| `dirs` | `[]` | Folders, single files (`src/app.js`) or globs whose exports become auto-importable. Folders are scanned recursively; `!pattern` excludes. |
+| `dirs` | `[]` | Folders, single files (`src/app.js`) or globs whose exports become auto-importable. Folders are scanned recursively; `!pattern` excludes; `{ path, namespace: true }` exposes each file only under its file name ([namespace folders](#namespace-folders)). |
 | `dts` | `true` if there is a tsconfig/jsconfig or TypeScript is installed | Path of the global type file. `true` = `src/auto-imports.d.ts`, or `auto-imports.d.ts` when there is no `src` folder |
 | `registry` | `false` | Also write a normal module that re-exports everything, see below |
 | `eslintGlobals` | `false` | Write `{ "globals": { … } }` for ESLint's `no-undef`. `true` = `.eslint-auto-import.json` |
@@ -216,6 +218,20 @@ Every file in these folders is read, and these exports become auto-importable:
 | `exports.port = 3000` | `port` |
 
 Skipped: type-only exports (`export type`, `export interface`), re-exports (`export … from`, so barrel `index.ts` files do not create duplicates), `*.d.ts`, `*.test.*`, `*.spec.*`, `*.stories.*`, `__tests__`.
+
+#### Namespace folders
+
+In an Express app, controllers and services often export the same function names (`login` in `auth.controller.js` and in `auth.service.js`). Mark such folders with `namespace: true`: each file is then available only under its file name, not its single exports.
+
+```js
+dirs: [
+  'src/middleware',
+  { path: 'src/controllers', namespace: true }, // authController.login
+  { path: 'src/services', namespace: true },    // authService.login()
+]
+```
+
+CommonJS files come in as `const authService = require('./services/auth.service.js')`, ES modules as `import * as authService from …`.
 
 If two sources export the same name, the first one wins and you get a warning. Priority: your own `imports` maps, then `dirs`, then presets. So `src/hooks/useId.ts` beats React's `useId`.
 

@@ -27,14 +27,18 @@ function entryKey(e: ImportEntry): string {
   return `${e.as}|${e.name}|${e.from}|${e.type ? 't' : 'v'}|${e.format ?? ''}`
 }
 
-export function detectFormat(file: string, analysis: Pick<Analysis, 'esmSyntax' | 'cjsSyntax'>): ModuleFormat {
+export function detectFormat(
+  file: string,
+  analysis: Pick<Analysis, 'esmSyntax' | 'cjsSyntax'>,
+  fallback: ModuleFormat = 'esm',
+): ModuleFormat {
   if (/\.m[jt]s$/.test(file))
     return 'esm'
   if (/\.c[jt]s$/.test(file))
     return 'cjs'
   if (analysis.esmSyntax)
     return 'esm'
-  return analysis.cjsSyntax ? 'cjs' : 'esm'
+  return analysis.cjsSyntax ? 'cjs' : fallback
 }
 
 function outputPath(
@@ -62,6 +66,11 @@ export interface ImportPlan {
 export interface TransformOptions {
   /** Module format of the file, when the caller knows it (Node.js loader). Otherwise detected from the code. */
   format?: ModuleFormat
+  /**
+   * Format for a file with no `import`, `export`, `require` or `module.exports`
+   * (often the case once every import is automatic). Default `'esm'`, which bundlers accept.
+   */
+  defaultFormat?: ModuleFormat
 }
 
 export class AutoImportContext {
@@ -268,7 +277,7 @@ export class AutoImportContext {
       return null
 
     missing.sort((a, b) => (a.as < b.as ? -1 : 1))
-    const format = options.format ?? detectFormat(file, analysis)
+    const format = options.format ?? detectFormat(file, analysis, options.defaultFormat)
     return {
       file,
       format,

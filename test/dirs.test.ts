@@ -191,6 +191,25 @@ describe('dirs', () => {
     expect(c.isDirFile(`${project.root}/src/utils/format.ts`)).toBe(false)
   })
 
+  it('exposes a namespace folder only under file names', () => {
+    const c = new AutoImportContext({
+      root: project.root,
+      dts: false,
+      dirs: ['src/hooks', { path: 'src/services', namespace: true }, { path: 'src/utils', namespace: true }, '!src/services/db.cjs'],
+    })
+    c.refresh()
+    expect(c.entries.map(e => `${e.as}:${e.name}`)).toEqual(['config:default', 'format:*', 'useToggle:default', 'userService:default'])
+    expect(c.isDirFile(`${project.root}/src/services/config.cjs`)).toBe(true)
+    expect(c.isDirFile(`${project.root}/src/services/db.cjs`)).toBe(false)
+
+    const esm = c.transform('export const a = format.slugify(userService.getUser())', `${project.root}/src/pages/a.ts`)!.code
+    expect(esm).toContain('import * as format from "../utils/format.ts";')
+    expect(esm).toContain('import userService from "../services/user.service.cjs";')
+    const cjs = c.transform('module.exports = format.slugify(config.port)', `${project.root}/src/pages/b.cjs`)!.code
+    expect(cjs).toContain('const format = require("../utils/format.ts");')
+    expect(cjs).toContain('const config = require("../services/config.cjs");')
+  })
+
   it('does not write files that are switched off', () => {
     const c = new AutoImportContext({ root: project.root, dts: 'types/custom.d.ts', imports: ['react'] })
     c.refresh()

@@ -2,7 +2,7 @@ import { readFileSync, statSync } from 'node:fs'
 import { basename, dirname, extname } from 'node:path'
 import { globSync } from 'tinyglobby'
 import { collectPatternNames, type Node, parseFile } from './parse'
-import type { ImportEntry, ModuleFormat } from './types'
+import type { DirOption, ImportEntry, ModuleFormat } from './types'
 import { isValidIdentifier, slash } from './utils'
 
 export const SOURCE_EXTENSIONS = ['js', 'jsx', 'ts', 'tsx', 'mjs', 'cjs', 'mts', 'cts'] as const
@@ -20,12 +20,16 @@ const GLOB_MAGIC = /[*?{}[\]!]/
 /** `src/app.js`: one file, not a folder. */
 const SINGLE_FILE = new RegExp(`\\.(?:${SOURCE_EXTENSIONS.join('|')})$`)
 
+function dirPath(dir: DirOption): string {
+  return typeof dir === 'string' ? dir : dir.path
+}
+
 /** Turn `dirs` into glob patterns: a plain folder becomes `folder/**\/*.{js,ts,…}`. */
-export function dirsToGlobs(dirs: readonly string[]): { patterns: string[], ignore: string[] } {
+export function dirsToGlobs(dirs: readonly DirOption[]): { patterns: string[], ignore: string[] } {
   const patterns: string[] = []
   const ignore: string[] = []
-  for (const raw of dirs) {
-    const dir = slash(raw).replace(/\/+$/, '').replace(/^\.\//, '')
+  for (const entry of dirs) {
+    const dir = slash(dirPath(entry)).replace(/\/+$/, '').replace(/^\.\//, '')
     if (dir.startsWith('!'))
       ignore.push(dir.slice(1))
     else if (GLOB_MAGIC.test(dir) || SINGLE_FILE.test(dir))
@@ -36,7 +40,7 @@ export function dirsToGlobs(dirs: readonly string[]): { patterns: string[], igno
   return { patterns, ignore }
 }
 
-export function listFiles(root: string, dirs: readonly string[], extraIgnore: readonly string[] = []): string[] {
+export function listFiles(root: string, dirs: readonly DirOption[], extraIgnore: readonly string[] = []): string[] {
   const { patterns, ignore } = dirsToGlobs(dirs)
   if (!patterns.length)
     return []
@@ -231,15 +235,26 @@ function hasEsmSyntax(body: Node[]): boolean {
     || n.type === 'TSExportAssignment')
 }
 
-/** Read one project file and return what it exports as auto-import entries. */
-export function scanFile(file: string, code: string = readFileSync(file, 'utf8')): ImportEntry[] {
+/**
+ * Read one project file and return what it exports as auto-import entries.
+ * With `namespace`, the whole file is one entry named after the file.
+ */
+export function scanFile(file: string, code: string = readFileSync(file, 'utf8'), namespace = false): ImportEntry[] {
   const program = parseFile(code, file)
   if (!program)
     return []
   const ext = extname(file)
   const esm = ext === '.mjs' || ext === '.mts' || (ext !== '.cjs' && ext !== '.cts' && hasEsmSyntax(program.body))
   const format: ModuleFormat = esm ? 'esm' : 'cjs'
-  const found = esm ? scanEsm(program.body, file) : scanCjs(program.body, file)
+  let found: ScannedExport[]
+  if (namespace) {
+    // CommonJS: `require()` gives the whole `module.exports`, which is a `default` entry here.
+    const as = nameFromFile(file)
+    found = as ? [{ name: esm ? '*' : 'default', as }] : []
+  }
+  else {
+    found = esm ? scanEsm(program.body, file) : scanCjs(program.body, file)
+  }
 
   const seen = new Set<string>()
   const entries: ImportEntry[] = []
@@ -255,21 +270,30 @@ export function scanFile(file: string, code: string = readFileSync(file, 'utf8')
 interface CacheItem {
   mtimeMs: number
   size: number
+  namespace: boolean
   entries: ImportEntry[]
 }
 
 /** Scans `dirs` and re-reads only files whose size or modification time changed. */
 export class DirScanner {
   private cache = new Map<string, CacheItem>()
+  private plain: DirOption[]
+  private namespaced: DirOption[]
 
   constructor(
     private root: string,
-    private dirs: readonly string[],
+    dirs: readonly DirOption[],
     private ignore: readonly string[] = [],
-  ) {}
+  ) {
+    // `!pattern` entries exclude files from both groups.
+    const negations = dirs.filter(d => slash(dirPath(d)).startsWith('!'))
+    this.namespaced = [...dirs.filter(d => typeof d !== 'string' && d.namespace), ...negations]
+    this.plain = dirs.filter(d => typeof d === 'string' || !d.namespace)
+  }
 
   scan(): ImportEntry[] {
-    const files = listFiles(this.root, this.dirs, this.ignore)
+    const namespaced = new Set(listFiles(this.root, this.namespaced, this.ignore))
+    const files = [...new Set([...listFiles(this.root, this.plain, this.ignore), ...namespaced])].sort()
     const next = new Map<string, CacheItem>()
     const entries: ImportEntry[] = []
     for (const file of files) {
@@ -280,14 +304,15 @@ export class DirScanner {
       catch {
         continue
       }
+      const namespace = namespaced.has(file)
       let item = this.cache.get(file)
-      if (!item || item.mtimeMs !== stat.mtimeMs || item.size !== stat.size) {
+      if (!item || item.mtimeMs !== stat.mtimeMs || item.size !== stat.size || item.namespace !== namespace) {
         let scanned: ImportEntry[] = []
         try {
-          scanned = scanFile(file)
+          scanned = scanFile(file, undefined, namespace)
         }
         catch {}
-        item = { mtimeMs: stat.mtimeMs, size: stat.size, entries: scanned }
+        item = { mtimeMs: stat.mtimeMs, size: stat.size, namespace, entries: scanned }
       }
       next.set(file, item)
       entries.push(...item.entries)
