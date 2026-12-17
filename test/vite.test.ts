@@ -60,7 +60,14 @@ describe('vite plugin', () => {
       optimizeDeps: { noDiscovery: true, include: [] },
       plugins: [AutoImport({ imports: ['react'], dirs: ['src/components', 'src/utils'] })],
     })
+    // A file created before the watcher's first scan ends can be missed (seen on Linux CI):
+    // wait for `ready`, with a fallback in case it fired already.
+    const watcherReady = new Promise<void>((resolve) => {
+      server.watcher.once('ready', () => resolve())
+      setTimeout(resolve, 5_000)
+    })
     try {
+      await watcherReady
       const first = await server.transformRequest('/src/main.tsx')
       expect(first?.code).toMatch(/import Button from "\/src\/components\/Button\.tsx"|components\/Button\.tsx/)
 
