@@ -95,9 +95,7 @@ export const unpluginFactory: UnpluginFactory<Options | undefined> = (rawOptions
       },
 
       configureServer(server) {
-        server.watcher.on('all', (event, file) => {
-          if (!['add', 'unlink', 'change'].includes(event) || !ctx.isDirFile(file))
-            return
+        const update = (): void => {
           const before = snapshot(ctx)
           ctx.markDirty()
           if (!ctx.refresh())
@@ -126,7 +124,21 @@ export const unpluginFactory: UnpluginFactory<Options | undefined> = (rawOptions
           }
           if (reload)
             server.ws.send({ type: 'full-reload' })
+        }
+
+        // A watcher can report a new file while it is still empty, and the `change` for its
+        // content can be dropped (seen with chokidar on Linux): look once more a moment later.
+        // Only files whose size or time changed are read again, so this is cheap.
+        let recheck: ReturnType<typeof setTimeout> | undefined
+        server.watcher.on('all', (event, file) => {
+          if (!['add', 'unlink', 'change'].includes(event) || !ctx.isDirFile(file))
+            return
+          update()
+          clearTimeout(recheck)
+          recheck = setTimeout(update, 250)
+          recheck.unref?.()
         })
+        server.httpServer?.once('close', () => clearTimeout(recheck))
       },
     },
 

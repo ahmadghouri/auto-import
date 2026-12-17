@@ -87,4 +87,37 @@ describe('vite plugin', () => {
       await server.close()
     }
   })
+
+  it('dev server: a new file reported while still empty is read again', async () => {
+    const p = fixture('vite-empty', {
+      'tsconfig.json': '{}',
+      'src/main.tsx': `export const App = () => <Badge />\n`,
+      'src/components/Card.tsx': `export const Card = () => <b />\n`,
+    })
+    const server = await createServer({
+      root: p.root,
+      configFile: false,
+      logLevel: 'silent',
+      server: { port: 0, ws: false },
+      optimizeDeps: { noDiscovery: true, include: [] },
+      plugins: [AutoImport({ imports: [], dirs: ['src/components'] })],
+    })
+    try {
+      // What chokidar can do on Linux: report `add` for a file that is still empty, then
+      // never report the `change` for its content. Stop the real watcher and play that.
+      await server.watcher.unwatch(join(p.root, 'src/components'))
+      const badge = join(p.root, 'src/components/Badge.tsx')
+      p.write('src/components/Badge.tsx', '')
+      server.watcher.emit('all', 'add', badge)
+      p.write('src/components/Badge.tsx', `export const Badge = () => <i />\n`)
+
+      await vi.waitFor(() => {
+        expect(readFileSync(join(p.root, 'src/auto-imports.d.ts'), 'utf8')).toContain('const Badge:')
+      }, { timeout: 3_000, interval: 50 })
+    }
+    finally {
+      await server.close()
+      p.cleanup()
+    }
+  })
 })
