@@ -32,6 +32,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Vite dev server: a new file in `dirs` that the watcher reported while it was still empty is read again a moment later, so its names are not missed until the next change.
 - The Node.js loader loads `.ts` files with neither `import` nor `require` as ES modules. On Node.js 22.18 to 22.22, a script like that crashed when it got an import from an ES module file.
 - `npm run build` works in `sh` (Linux, macOS): the clean step no longer uses backticks.
 - A generated file that could not be written (a Windows lock) is written again on the next rebuild, instead of staying out of date until a name changes.

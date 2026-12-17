@@ -1,0 +1,72 @@
+name: Bug report
+description: Something does not work as the README describes
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Running `npx auto-import doctor` first often shows the cause; please paste its output below.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: The smallest set of files that shows the problem, or a link to a repository.
+      placeholder: |
+        auto-import.config.ts:
+        src/components/Button.tsx:
+        src/App.tsx:
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: Error output
+      description: The full error message or stack trace.
+      render: shell
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `npx auto-import doctor`
+      render: shell
+  - type: input
+    id: version
+    attributes:
+      label: "@ahmadghouri/auto-import version"
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: integration
+    attributes:
+      label: Where do you use it
+      multiple: true
+      options:
+        - Vite
+        - Next.js (Turbopack)
+        - Next.js (webpack)
+        - webpack
+        - Rspack
+        - Rollup / Rolldown
+        - esbuild
+        - Node.js loader (--import …/register)
+        - Bun
+        - Babel / Jest / React Native
+        - CLI (init, doctor, clean, eject)
+        - ESLint
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Node.js version and OS
+      placeholder: "Node.js 24.4.0, Windows 11"
+    validations:
+      required: true
