@@ -178,7 +178,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "node -e \"require(`node:fs`).rmSync(`dist`,{recursive:true,force:true})\" && tsdown --log-level warn",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsdown --log-level warn",
     "dev": "tsdown --watch",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json",

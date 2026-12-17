@@ -62,6 +62,16 @@ registerHooks({
     const code = typeof source === 'string'
       ? source
       : Buffer.from(source as Uint8Array).toString('utf8')
+    // A file with neither import/export nor require/module.exports is CommonJS to Node only by
+    // default. Give it `import` and load it as an ES module: requiring an ES module from such
+    // a file through loader hooks crashes Node 22.18 (fixed in later versions).
+    if (format === 'cjs') {
+      const analysis = ctx.analyze(code, file)
+      if (analysis && !analysis.cjsSyntax && !analysis.esmSyntax) {
+        const out = ctx.transform(code, file, { format: 'esm' })
+        return out ? { ...result, format: result.format!.replace('commonjs', 'module'), source: out.code } : result
+      }
+    }
     const out = ctx.transform(code, file, { format })
     return out ? { ...result, source: out.code } : result
   },

@@ -698,6 +698,7 @@ Use it to import things explicitly from one place (`import { Button, useState } 
 - Turbopack notices a component created while `next dev` runs through the `.d.ts`. With `dts: false`, the stamp file lives in the OS temp folder, which Turbopack may not watch: save the file that uses the new component.
 - In Vue and Svelte templates, names are read with patterns, not a full template parser: a name that only appears in a template as a local (`v-for="format in formats"`) can get an unused import. `clean` and `eject` skip `.vue` and `.svelte` files.
 - In Bun's runtime, a plugin can only hand Bun ES modules. A CommonJS file of your project is therefore loaded by Bun itself, and the auto-imported names it uses are put on `globalThis` just before it runs (the `.d.ts` declares them as globals already). ES module and TypeScript files get real imports, as everywhere else.
+- Node.js 22.18 to 22.22 crash (`translators:152 … reading 'exports'`) when a CommonJS file (`require`, `module.exports`) loads an ES module `.ts` file while any loader hook is active, the auto-import loader included. This is a Node.js bug, fixed in 22.23. Use Node.js 22.23 or newer, or write that file as an ES module. Files with neither `import` nor `require` are loaded as ES modules by the loader, so they are not affected.
 
 ## Development
 
