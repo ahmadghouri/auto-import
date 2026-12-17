@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { build, createServer } from 'vite'
 import { afterAll, describe, expect, it, vi } from 'vitest'
+import { slash } from '../src/core/utils'
 import AutoImport from '../src/vite'
 import { fixture } from './helpers'
 
@@ -60,12 +61,30 @@ describe('vite plugin', () => {
       optimizeDeps: { noDiscovery: true, include: [] },
       plugins: [AutoImport({ imports: ['react'], dirs: ['src/components', 'src/utils'] })],
     })
-    // A file created before the watcher's first scan ends can be missed (seen on Linux CI):
-    // wait for `ready`, with a fallback in case it fired already.
+    // When the new component is not picked up, say why: what the watcher saw and the warnings.
+    const events: string[] = []
+    let ready = false
+    server.watcher.on('all', (event, file) => events.push(`${event} ${slash(relative(project.root, file))}`))
+    server.watcher.on('error', error => events.push(`error ${String(error)}`))
     const watcherReady = new Promise<void>((resolve) => {
-      server.watcher.once('ready', () => resolve())
+      server.watcher.once('ready', () => {
+        ready = true
+        resolve()
+      })
       setTimeout(resolve, 5_000)
     })
+    const warn = vi.spyOn(console, 'warn')
+    const report = (): string => {
+      const watched = Object.entries(server.watcher.getWatched())
+        .filter(([dir]) => slash(dir).includes('/src'))
+        .map(([dir, names]) => `${slash(relative(project.root, dir)) || '.'}: ${names.join(' ')}`)
+      return [
+        `watcher ready: ${ready}`,
+        `watcher events: ${events.join(', ') || 'none'}`,
+        `watched: ${watched.join('; ') || 'nothing under src'}`,
+        `warnings: ${warn.mock.calls.map(call => String(call[0])).join(' | ') || 'none'}`,
+      ].join('\n')
+    }
     try {
       await watcherReady
       const first = await server.transformRequest('/src/main.tsx')
@@ -77,13 +96,14 @@ describe('vite plugin', () => {
 
       project.write('src/components/Badge.tsx', `export const Badge = () => <i>BADGE</i>\n`)
       await vi.waitFor(() => {
-        expect(readFileSync(join(project.root, 'src/auto-imports.d.ts'), 'utf8')).toContain('const Badge:')
+        expect(readFileSync(join(project.root, 'src/auto-imports.d.ts'), 'utf8').includes('const Badge:'), report()).toBe(true)
       }, { timeout: 10_000, interval: 100 })
 
       const after = await server.transformRequest('/src/Uses.tsx')
       expect(after?.code).toContain('components/Badge.tsx')
     }
     finally {
+      warn.mockRestore()
       await server.close()
     }
   })
