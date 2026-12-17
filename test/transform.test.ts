@@ -39,15 +39,34 @@ describe('analyze', () => {
       expect(a.referenced.has(name), name).toBe(false)
   })
 
-  it('collects every kind of declaration', () => {
+  it('collects every kind of module-scope declaration', () => {
     const a = analyze(`
       import Def, { a as b } from 'x'; import * as ns from 'y'
       const { c, d: [e], ...f } = obj; function g(h, { i } = {}, ...j) {} class K {}
       try {} catch ({ l }) {} enum M { N } namespace O {} interface P {} type Q = 1
       class R { constructor(private s: string) {} }
+      if (x) { var hoisted = 1; function blockFn() {} let blockLet = 1 }
+      declare function df(): void; import IE = require('ie')
     `, 'a.ts')!
-    for (const name of ['Def', 'b', 'ns', 'c', 'e', 'f', 'g', 'h', 'i', 'j', 'K', 'l', 'M', 'O', 'P', 'Q', 's'])
+    for (const name of ['Def', 'b', 'ns', 'c', 'e', 'f', 'g', 'K', 'M', 'O', 'P', 'Q', 'R', 'hoisted', 'blockFn', 'df', 'IE'])
       expect(a.declared.has(name), name).toBe(true)
+    // Parameters, catch bindings and block-scoped names cannot clash with an import.
+    for (const name of ['h', 'i', 'j', 'l', 's', 'blockLet'])
+      expect(a.declared.has(name), name).toBe(false)
+  })
+
+  it('resolves references through function and block scopes', () => {
+    const a = analyze(`
+      function A() { const useState = 1; return useState }
+      function B(useRef) { return useRef }
+      function C() { return useState + useMemo }
+      { let useId = 1; useId }
+      try {} catch (useEffect) { useEffect }
+      const D = function useCallback() { return useCallback }
+      function E() { return hoistedLater; var hoistedLater }
+      for (const useContext of []) useContext
+    `, 'a.ts')!
+    expect([...a.referenced].sort()).toEqual(['useMemo', 'useState'])
   })
 
   it('detects module syntax', () => {
@@ -75,6 +94,17 @@ describe('transform (ESM)', () => {
     expect(run(`const useState = () => 1\nuseState()`)).toBeUndefined()
     expect(run(`function f(useState) { return useState() }`)).toBeUndefined()
     expect(run(`const obj = { useState: 1 }; obj.useState`)).toBeUndefined()
+  })
+
+  it('injects a name that only another function declares locally', () => {
+    const out = run(`function Local() { const useState = () => 0; return useState() }\nexport function App() { const [n] = useState(0); return n }`)!
+    expect(out).toMatch(/^import \{ useState \} from "react";function Local/)
+  })
+
+  it('never injects a name the module scope declares, even in a block', () => {
+    expect(run(`if (dev) { var useState = () => 0 }\nuseState()`)).toBeUndefined()
+    expect(run(`if (dev) { function useState() {} }\nuseState()`, `${R}/a.js`)).toBeUndefined()
+    expect(run(`interface useState {}\nuseState()`)).toBeUndefined()
   })
 
   it('handles default and namespace imports', () => {
@@ -152,7 +182,7 @@ describe('filter', () => {
 
 describe('options', () => {
   it('rejects unknown presets with a helpful message', () => {
-    expect(() => new AutoImportContext({ root, imports: ['vue' as any] })).toThrow(/Unknown preset "vue".*react/)
+    expect(() => new AutoImportContext({ root, imports: ['angular' as any] })).toThrow(/Unknown preset "angular".*react/)
   })
 
   it('requires a local name for default imports', () => {

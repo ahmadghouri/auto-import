@@ -58,9 +58,9 @@ describe('nameFromFile', () => {
 })
 
 describe('scanFile', () => {
-  it('reads ESM exports and skips types and re-exports', () => {
-    const names = (file: string) => scanFile(join(project.root, file)).map(e => `${e.as}:${e.name}`)
-    expect(names('src/components/Card/index.tsx')).toEqual(['Card:Card', 'CardHeader:CardHeader'])
+  it('reads ESM exports, marks types and skips re-exports', () => {
+    const names = (file: string) => scanFile(join(project.root, file)).map(e => `${e.as}:${e.name}${e.type ? ':type' : ''}`)
+    expect(names('src/components/Card/index.tsx')).toEqual(['Card:Card', 'CardHeader:CardHeader', 'CardProps:CardProps:type', 'CardOptions:CardOptions:type'])
     expect(names('src/components/index.ts')).toEqual([])
     expect(names('src/utils/format.ts')).toEqual(['formatPrice:formatPrice', 'slugify:slugify', 'renamedLocal:renamedLocal'])
     expect(names('src/components/user-avatar.tsx')).toEqual(['UserAvatar:default'])
@@ -80,7 +80,7 @@ describe('dirs', () => {
 
   it('collects names from folders, ignoring tests and barrels', () => {
     const fromDirs = ctx.entries.filter(e => e.file).map(e => e.as)
-    expect(fromDirs).toEqual(['Button', 'Card', 'CardHeader', 'UserAvatar', 'config', 'connect', 'createUser', 'formatPrice', 'getUser', 'host', 'port', 'renamedLocal', 'slugify', 'useToggle', 'userService'])
+    expect(fromDirs).toEqual(['Button', 'Card', 'CardHeader', 'CardOptions', 'CardProps', 'UserAvatar', 'config', 'connect', 'createUser', 'formatPrice', 'getUser', 'host', 'port', 'renamedLocal', 'slugify', 'useToggle', 'userService'])
   })
 
   it('injects relative imports with real extensions', () => {
@@ -123,6 +123,8 @@ describe('dirs', () => {
     expect(registry).toContain(`export { default as Button } from './components/Button.tsx'`)
     expect(registry).toContain(`export { Card, CardHeader } from './components/Card/index.tsx'`)
     expect(registry).toMatch(/export \{ [^}]*useState[^}]* \} from 'react'/)
+    expect(registry).toContain(`export type { CardOptions, CardProps } from './components/Card/index.tsx'`)
+    expect(dts).toContain(`export type { CardOptions, CardProps } from './components/Card/index.js'`)
 
     const eslint = JSON.parse(readFileSync(ctx.eslintFile!, 'utf8'))
     expect(eslint.globals.Button).toBe('readonly')
@@ -135,6 +137,8 @@ describe('dirs', () => {
       `  const [on, toggle] = useToggle()`,
       `  const [count, setCount] = useState<number>(0)`,
       `  const node: ReactNode = <Card><CardHeader /><Button label={formatPrice(count)} /><UserAvatar /></Card>`,
+      `  const props: CardProps = { a: 1 }, options: CardOptions = { b: 2 }`,
+      `  console.log(props, options)`,
       `  return <div onClick={() => { toggle(); setCount(c => c + 1) }}>{on ? node : slugify('A')}</div>`,
       `}`,
       `export const wrong = () => <Button label={42} />`,
@@ -149,7 +153,7 @@ describe('dirs', () => {
       output = String((error as { stdout?: string }).stdout)
     }
     // Exactly one error: the deliberate `label={42}`. Everything else resolved through the globals.
-    expect(output).toContain('src/App.tsx(7,')
+    expect(output).toContain('src/App.tsx(9,')
     expect(output.trim().split('\n').filter(l => l.includes('error TS'))).toHaveLength(1)
   })
 
@@ -181,6 +185,65 @@ describe('dirs', () => {
     expect(String(warn.mock.calls[0]![0])).toContain('"useId" from preset "react" is ignored')
     warn.mockRestore()
     rmSync(join(project.root, 'src/hooks/useId.ts'))
+  })
+
+  it('reads every way of exporting a type, and prefers the value on a name clash', () => {
+    project.write('src/types/all.ts', [
+      `interface Local { a: 1 }`,
+      `type Alias = string`,
+      `export { Local, type Alias as Renamed }`,
+      `type Hidden = number`,
+      `export type { Hidden }`,
+      `export default interface Settings { c: 3 }`,
+      `export const Both = 1`,
+      `export type Both = number`,
+    ].join('\n'))
+    const entries = scanFile(join(project.root, 'src/types/all.ts')).map(e => `${e.as}:${e.name}:${e.type ? 'type' : 'value'}`)
+    expect(entries).toEqual(['Both:Both:value', 'Local:Local:type', 'Renamed:Renamed:type', 'Hidden:Hidden:type', 'Settings:default:type'])
+    rmSync(join(project.root, 'src/types'), { recursive: true })
+  })
+
+  it('never lets a file in dirs replace a built-in global', () => {
+    project.write('src/globals/Map.tsx', `export default function Map() { return <div /> }\n`)
+    project.write('src/globals/fetch.ts', `export function fetch() { return 1 }\nexport const Event = 1\nexport const status = 'ok'\n`)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const c = new AutoImportContext({ root: project.root, dts: false, dirs: ['src/globals'], imports: [{ 'my-lib': ['Image'] }] })
+    c.refresh()
+    expect(c.entries.map(e => e.as)).toEqual(['Image', 'status'])
+    expect(c.transform('const m = new Map(); fetch("/"); new Event("x")', `${project.root}/src/a.ts`)).toBeNull()
+    expect(warn.mock.calls.map(call => String(call[0]))).toEqual(expect.arrayContaining([
+      expect.stringContaining('"Map" from'),
+      expect.stringContaining('"fetch" from'),
+      expect.stringContaining('"Event" from'),
+    ]))
+    warn.mockRestore()
+    rmSync(join(project.root, 'src/globals'), { recursive: true })
+  })
+
+  it('rewrites the stamp file only when the names change, and other contexts notice', async () => {
+    const options = { root: project.root, dts: false, dirs: ['src/hooks'] } as const
+    const a = new AutoImportContext(options)
+    const b = new AutoImportContext(options)
+    expect(a.stampFile).toBe(b.stampFile)
+    expect(a.stampFile.startsWith(project.root)).toBe(false) // no generated file: a temp file instead
+    a.refresh()
+    b.refresh()
+    const before = readFileSync(a.stampFile, 'utf8')
+
+    a.markDirty()
+    a.refresh()
+    expect(readFileSync(a.stampFile, 'utf8')).toBe(before)
+    expect(b.refreshIfNeeded()).toBe(false)
+
+    await new Promise(r => setTimeout(r, 20)) // a different mtime on coarse file systems
+    project.write('src/hooks/useFresh.ts', `export const useFresh = () => 1\n`)
+    a.markDirty()
+    expect(a.refresh()).toBe(true)
+    expect(readFileSync(a.stampFile, 'utf8')).not.toBe(before)
+    // b has no watcher and staleAfter = Infinity: the stamp alone makes it rescan.
+    expect(b.refreshIfNeeded()).toBe(true)
+    expect(b.entry('useFresh')).toBeDefined()
+    rmSync(join(project.root, 'src/hooks/useFresh.ts'))
   })
 
   it('accepts a single file in dirs', () => {

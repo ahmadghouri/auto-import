@@ -1,11 +1,14 @@
 import { readFileSync, statSync } from 'node:fs'
-import { basename, dirname, extname } from 'node:path'
+import { basename, dirname, extname, resolve } from 'node:path'
 import { globSync } from 'tinyglobby'
 import { collectPatternNames, type Node, parseFile } from './parse'
 import type { DirOption, ImportEntry, ModuleFormat } from './types'
 import { isValidIdentifier, slash } from './utils'
 
 export const SOURCE_EXTENSIONS = ['js', 'jsx', 'ts', 'tsx', 'mjs', 'cjs', 'mts', 'cts'] as const
+/** Single-file components: each one is a component named after its file. */
+export const COMPONENT_EXTENSIONS = ['vue', 'svelte'] as const
+const SCANNED_EXTENSIONS = [...SOURCE_EXTENSIONS, ...COMPONENT_EXTENSIONS]
 
 const DEFAULT_IGNORE = [
   '**/node_modules/**',
@@ -18,7 +21,7 @@ const DEFAULT_IGNORE = [
 
 const GLOB_MAGIC = /[*?{}[\]!]/
 /** `src/app.js`: one file, not a folder. */
-const SINGLE_FILE = new RegExp(`\\.(?:${SOURCE_EXTENSIONS.join('|')})$`)
+const SINGLE_FILE = new RegExp(`\\.(?:${SCANNED_EXTENSIONS.join('|')})$`)
 
 function dirPath(dir: DirOption): string {
   return typeof dir === 'string' ? dir : dir.path
@@ -35,9 +38,23 @@ export function dirsToGlobs(dirs: readonly DirOption[]): { patterns: string[], i
     else if (GLOB_MAGIC.test(dir) || SINGLE_FILE.test(dir))
       patterns.push(dir)
     else
-      patterns.push(`${dir}/**/*.{${SOURCE_EXTENSIONS.join(',')}}`)
+      patterns.push(`${dir}/**/*.{${SCANNED_EXTENSIONS.join(',')}}`)
   }
   return { patterns, ignore }
+}
+
+/**
+ * The fixed folder behind each `dirs` pattern: `src/components` → `<root>/src/components`,
+ * `src/features/*\/hooks/*.ts` → `<root>/src/features`, `src/app.js` → `<root>/src`.
+ */
+export function dirBases(root: string, dirs: readonly DirOption[]): string[] {
+  return [...new Set(dirsToGlobs(dirs).patterns.map((p) => {
+    const fixed = p.split('/').filter((_part, i, parts) => !parts.slice(0, i + 1).some(s => /[*?{}[\]]/.test(s)))
+    // A single file (`src/app.js`): its folder.
+    if (fixed.length && SINGLE_FILE.test(fixed[fixed.length - 1]!))
+      fixed.pop()
+    return slash(resolve(root, fixed.join('/') || '.'))
+  }))]
 }
 
 export function listFiles(root: string, dirs: readonly DirOption[], extraIgnore: readonly string[] = []): string[] {
@@ -62,16 +79,22 @@ function toCamel(words: string[]): string {
  * Name for an anonymous default export, from its file name:
  * `Button.tsx` → `Button`, `user-card.tsx` → `UserCard`, `user.service.ts` → `userService`,
  * `Card/index.tsx` → `Card`.
+ *
+ * With `folderName: false`, an `index` file gets no name: it sits right in a `dirs` folder
+ * (`src/index.ts` with `dirs: ['src']`), whose name (`src`, `utils`) says nothing about the export.
  */
-export function nameFromFile(file: string): string | null {
+export function nameFromFile(file: string, folderName = true): string | null {
   const ext = extname(file)
   let base = basename(file, ext)
-  if (base === 'index')
+  if (base === 'index') {
+    if (!folderName)
+      return null
     base = basename(dirname(file))
-  const words = base.split(/[^a-z0-9$]+/i).filter(Boolean)
+  }
+  const words = base.split(/[^\p{L}\p{N}$]+/u).filter(Boolean)
   if (!words.length)
     return null
-  const pascal = /x$/.test(ext) || /^[A-Z]/.test(base)
+  const pascal = /x$|^\.(?:vue|svelte)$/.test(ext) || /^\p{Lu}/u.test(base)
   let name = toCamel(words)
   if (pascal)
     name = name.charAt(0).toUpperCase() + name.slice(1)
@@ -81,7 +104,11 @@ export function nameFromFile(file: string): string | null {
 interface ScannedExport {
   name: string
   as: string
+  /** An interface or type alias: goes into the .d.ts, never into your code. */
+  type?: boolean
 }
+
+const TYPE_DECLARATIONS = new Set(['TSInterfaceDeclaration', 'TSTypeAliasDeclaration'])
 
 function propertyName(key: Node, computed: boolean): string | null {
   if (computed)
@@ -93,25 +120,29 @@ function propertyName(key: Node, computed: boolean): string | null {
   return null
 }
 
-function scanEsm(body: Node[], file: string): ScannedExport[] {
+function scanEsm(body: Node[], file: string, folderName: boolean): ScannedExport[] {
   const out: ScannedExport[] = []
   const typeOnly = new Set<string>()
   for (const node of body) {
     const decl = node.type === 'ExportNamedDeclaration' ? node.declaration : node
-    if (decl && (decl.type === 'TSInterfaceDeclaration' || decl.type === 'TSTypeAliasDeclaration'))
+    if (decl && TYPE_DECLARATIONS.has(decl.type))
       typeOnly.add(decl.id.name)
   }
 
-  const fileName = () => nameFromFile(file)
+  const fileName = () => nameFromFile(file, folderName)
 
   for (const node of body) {
     if (node.type === 'ExportNamedDeclaration') {
       // Re-exports (`export … from`) are skipped: scan the original file instead,
       // otherwise every barrel index would duplicate its folder's names.
-      if (node.source || node.exportKind === 'type')
+      if (node.source)
         continue
       const decl = node.declaration
       if (decl) {
+        if (TYPE_DECLARATIONS.has(decl.type)) {
+          out.push({ name: decl.id.name, as: decl.id.name, type: true })
+          continue
+        }
         if (decl.declare)
           continue
         if (decl.type === 'VariableDeclaration') {
@@ -128,24 +159,24 @@ function scanEsm(body: Node[], file: string): ScannedExport[] {
         continue
       }
       for (const spec of node.specifiers ?? []) {
-        if (spec.type !== 'ExportSpecifier' || spec.exportKind === 'type')
+        if (spec.type !== 'ExportSpecifier')
           continue
         const local = spec.local.name as string
         const exported = spec.exported.type === 'Identifier' ? spec.exported.name : spec.exported.value
-        if (typeOnly.has(local))
-          continue
-        if (exported === 'default') {
-          out.push({ name: 'default', as: local })
-        }
-        else {
-          out.push({ name: exported, as: exported })
-        }
+        // `export type { T }`, `export { type T }`, or `export { T }` where T is an interface or type alias.
+        const type = node.exportKind === 'type' || spec.exportKind === 'type' || typeOnly.has(local)
+        if (exported === 'default')
+          out.push({ name: 'default', as: local, type })
+        else
+          out.push({ name: exported, as: exported, type })
       }
     }
     else if (node.type === 'ExportDefaultDeclaration') {
       const decl = node.declaration
-      if (decl.type === 'TSInterfaceDeclaration' || decl.type === 'TSTypeAliasDeclaration')
+      if (TYPE_DECLARATIONS.has(decl.type)) {
+        out.push({ name: 'default', as: decl.id.name, type: true })
         continue
+      }
       let as: string | null = null
       if ((decl.type === 'FunctionDeclaration' || decl.type === 'ClassDeclaration') && decl.id)
         as = decl.id.name
@@ -153,7 +184,7 @@ function scanEsm(body: Node[], file: string): ScannedExport[] {
         as = decl.name
       as ??= fileName()
       if (as)
-        out.push({ name: 'default', as })
+        out.push({ name: 'default', as, type: decl.type === 'Identifier' && typeOnly.has(decl.name) })
     }
     else if (node.type === 'TSExportAssignment') {
       const as = node.expression.type === 'Identifier' ? node.expression.name : fileName()
@@ -177,16 +208,16 @@ function isModuleExports(node: Node): boolean {
  * the file's name, for the common `const sessionService = require('./session.service')`
  * style: `sessionService.revoke()` works as well as plain `revoke()`.
  */
-function scanCjs(body: Node[], file: string): ScannedExport[] {
-  const out = scanCjsNames(body, file)
+function scanCjs(body: Node[], file: string, folderName: boolean): ScannedExport[] {
+  const out = scanCjsNames(body, file, folderName)
   const exportsObject = out.length > 0 && out.every(e => e.name !== 'default')
-  const fileName = exportsObject ? nameFromFile(file) : null
+  const fileName = exportsObject ? nameFromFile(file, folderName) : null
   if (fileName)
     out.push({ name: 'default', as: fileName })
   return out
 }
 
-function scanCjsNames(body: Node[], file: string): ScannedExport[] {
+function scanCjsNames(body: Node[], file: string, folderName: boolean): ScannedExport[] {
   const out: ScannedExport[] = []
   for (const stmt of body) {
     if (stmt.type !== 'ExpressionStatement' || stmt.expression.type !== 'AssignmentExpression')
@@ -211,7 +242,7 @@ function scanCjsNames(body: Node[], file: string): ScannedExport[] {
           as = right.name
         else if ((right.type === 'FunctionExpression' || right.type === 'ClassExpression') && right.id)
           as = right.id.name
-        as ??= nameFromFile(file)
+        as ??= nameFromFile(file, folderName)
         if (as)
           out.push({ name: 'default', as })
       }
@@ -238,8 +269,15 @@ function hasEsmSyntax(body: Node[]): boolean {
 /**
  * Read one project file and return what it exports as auto-import entries.
  * With `namespace`, the whole file is one entry named after the file.
+ * With `folderName: false`, an `index` file is not named after its folder (see `nameFromFile`).
  */
-export function scanFile(file: string, code: string = readFileSync(file, 'utf8'), namespace = false): ImportEntry[] {
+export function scanFile(file: string, code?: string, namespace = false, folderName = true): ImportEntry[] {
+  // A .vue or .svelte file is one component: its default export, named after the file.
+  if (/\.(?:vue|svelte)$/.test(file)) {
+    const as = nameFromFile(file, folderName)
+    return as ? [{ as, name: 'default', from: slash(file), file: true, type: false, format: 'esm', origin: slash(file) }] : []
+  }
+  code ??= readFileSync(file, 'utf8')
   const program = parseFile(code, file)
   if (!program)
     return []
@@ -249,20 +287,22 @@ export function scanFile(file: string, code: string = readFileSync(file, 'utf8')
   let found: ScannedExport[]
   if (namespace) {
     // CommonJS: `require()` gives the whole `module.exports`, which is a `default` entry here.
-    const as = nameFromFile(file)
+    const as = nameFromFile(file, folderName)
     found = as ? [{ name: esm ? '*' : 'default', as }] : []
   }
   else {
-    found = esm ? scanEsm(program.body, file) : scanCjs(program.body, file)
+    found = esm ? scanEsm(program.body, file, folderName) : scanCjs(program.body, file, folderName)
   }
 
+  // Values first: when a value and a type share a name (`export const Foo` + `export type Foo`), keep the value.
+  const ordered = [...found.filter(e => !e.type), ...found.filter(e => e.type)]
   const seen = new Set<string>()
   const entries: ImportEntry[] = []
-  for (const { name, as } of found) {
+  for (const { name, as, type = false } of ordered) {
     if (!isValidIdentifier(as) || seen.has(as))
       continue
     seen.add(as)
-    entries.push({ as, name, from: slash(file), file: true, type: false, format, origin: slash(file) })
+    entries.push({ as, name, from: slash(file), file: true, type, format, origin: slash(file) })
   }
   return entries
 }
@@ -279,6 +319,8 @@ export class DirScanner {
   private cache = new Map<string, CacheItem>()
   private plain: DirOption[]
   private namespaced: DirOption[]
+  /** Folders named in `dirs`: an `index` file right inside one is not named after it. */
+  private bases: Set<string>
 
   constructor(
     private root: string,
@@ -289,6 +331,7 @@ export class DirScanner {
     const negations = dirs.filter(d => slash(dirPath(d)).startsWith('!'))
     this.namespaced = [...dirs.filter(d => typeof d !== 'string' && d.namespace), ...negations]
     this.plain = dirs.filter(d => typeof d === 'string' || !d.namespace)
+    this.bases = new Set(dirBases(root, dirs))
   }
 
   scan(): ImportEntry[] {
@@ -309,7 +352,7 @@ export class DirScanner {
       if (!item || item.mtimeMs !== stat.mtimeMs || item.size !== stat.size || item.namespace !== namespace) {
         let scanned: ImportEntry[] = []
         try {
-          scanned = scanFile(file, undefined, namespace)
+          scanned = scanFile(file, undefined, namespace, !this.bases.has(slash(dirname(file))))
         }
         catch {}
         item = { mtimeMs: stat.mtimeMs, size: stat.size, namespace, entries: scanned }

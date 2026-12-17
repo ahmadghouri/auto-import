@@ -64,6 +64,14 @@ describe('babel plugin', () => {
     expect(babel(`sessionService.list()`, 'src/d.js')).toMatch(/^import sessionService/)
   })
 
+  it('keeps configs apart that differ only in a RegExp', () => {
+    const withOptions = (exclude: RegExp) => (code: string, file: string): string =>
+      babel(code, file, { plugins: [[autoImportBabel, { imports: ['react'], dts: false, exclude: [exclude] }]] })
+    // JSON.stringify turns both RegExps into `{}`: they must still get their own context.
+    expect(withOptions(/legacy/)(`useState()`, 'src/legacy.js')).toBe('useState();')
+    expect(withOptions(/other/)(`useState()`, 'src/legacy.js')).toContain('from "react"')
+  })
+
   it('leaves files without auto-imported names alone', () => {
     expect(babel(`export const x = 1`, 'src/x.js')).toBe('export const x = 1;')
   })

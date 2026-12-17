@@ -34,6 +34,20 @@ export type PresetName =
   | 'next'
   | 'express'
   | 'node'
+  | 'zustand'
+  | '@tanstack/react-query'
+  | 'react-hook-form'
+  | 'zod'
+  | 'clsx'
+  | 'axios'
+  | 'date-fns'
+  | 'mongoose'
+  | 'framer-motion'
+  | 'motion'
+  | 'vue'
+  | 'vue-router'
+  | 'pinia'
+  | 'svelte'
 
 export type ImportsOption = PresetName | ImportsMap | ImportsGroup
 
@@ -89,6 +103,12 @@ export interface Options {
   exclude?: FilterPattern
   /** Hide warnings about names that two sources both export. */
   silent?: boolean
+  /**
+   * Fill in what you leave out: `imports` from the packages in package.json (react, next,
+   * express, zustand, …) and `dirs` from the folders that exist (src/components, hooks,
+   * lib, utils, …). Only options you did not set are filled in. Default `true`.
+   */
+  detect?: boolean
 }
 
 export type ModuleFormat = 'esm' | 'cjs'

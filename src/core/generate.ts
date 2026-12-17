@@ -48,6 +48,15 @@ export function generateDts(entries: readonly ImportEntry[], dtsFile: string): s
     const spec = typeSpecifier(e, dtsFile)
     typeGroups.set(spec, [...(typeGroups.get(spec) ?? []), e])
   }
+  // Vue's language tools type-check `<UserCard />` in templates through GlobalComponents.
+  const components = values.filter(e => (e.file && e.from.endsWith('.vue')) || (e.from === 'vue-router' && /^Router(?:Link|View)$/.test(e.as)))
+  if (components.length) {
+    lines.push('// for Vue templates', 'declare module \'vue\' {', '  export interface GlobalComponents {')
+    for (const e of components)
+      lines.push(`    ${e.as}: ${valueType(e, typeSpecifier(e, dtsFile))}`)
+    lines.push('  }', '}')
+  }
+
   if (typeGroups.size) {
     lines.push('// for type re-export', 'declare global {')
     for (const [spec, group] of [...typeGroups].sort(([a], [b]) => (a < b ? -1 : 1))) {

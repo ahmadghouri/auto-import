@@ -15,6 +15,21 @@ export function serializeOptions(options: Options): Record<string, unknown> {
   }))
 }
 
+/**
+ * A string that tells two option objects apart, for caching a context per config.
+ * Plain `JSON.stringify` turns every RegExp into `{}`, so `exclude: [/a/]` and
+ * `exclude: [/b/]` would share one context.
+ */
+export function optionsKey(options: Options): string {
+  return JSON.stringify(options, (_key, value) => {
+    if (value instanceof RegExp)
+      return { __regexp: [value.source, value.flags] }
+    if (typeof value === 'function')
+      return { __function: String(value) }
+    return value
+  })
+}
+
 export function deserializeOptions(raw: unknown): Options {
   const revive = (value: unknown): unknown => {
     if (Array.isArray(value))

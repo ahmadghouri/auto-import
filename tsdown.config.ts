@@ -22,6 +22,8 @@ export default defineConfig([
       'next': 'src/next.ts',
       'turbopack-loader': 'src/turbopack-loader.ts',
       'babel': 'src/babel.ts',
+      'eslint': 'src/eslint.ts',
+      'bun': 'src/bun.ts',
     },
     // CommonJS too: next.config.js and loaders are often loaded with require().
     format: ['esm', 'cjs'],
@@ -29,7 +31,7 @@ export default defineConfig([
   {
     ...shared,
     // Uses top-level await, so ES module only.
-    entry: { register: 'src/register.ts', cli: 'src/cli.ts' },
+    entry: { 'register': 'src/register.ts', 'bun-register': 'src/bun-register.ts', 'cli': 'src/cli.ts' },
     format: ['esm'],
   },
 ])
