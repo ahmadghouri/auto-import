@@ -57,7 +57,9 @@ describe('vite plugin', () => {
       root: project.root,
       configFile: false,
       logLevel: 'silent',
-      server: { port: 0, ws: false },
+      // On Linux with Node.js 26, Vite's bundled chokidar saw the new files but sent no events
+      // at all (CI). This test checks the plugin, not fs.watch: poll there.
+      server: { port: 0, ws: false, watch: process.platform === 'linux' ? { usePolling: true, interval: 50 } : undefined },
       optimizeDeps: { noDiscovery: true, include: [] },
       plugins: [AutoImport({ imports: ['react'], dirs: ['src/components', 'src/utils'] })],
     })
