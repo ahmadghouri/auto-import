@@ -1,16 +1,22 @@
-import { existsSync } from 'node:fs'
-import { isAbsolute, relative, resolve } from 'node:path'
+import { createHash } from 'node:crypto'
+import { existsSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { MagicString } from 'magic-string'
 import picomatch from 'picomatch'
 import { analyze, type Analysis } from './analyze'
 import { generateDts, generateEslintGlobals, generateRegistry } from './generate'
+import { SFC_RE, transformSfc } from './sfc'
+import { isGlobalName } from './globals'
 import { buildImports } from './inject'
 import { resolveImports } from './resolve'
 import { DirScanner, dirsToGlobs } from './scan'
-import type { ImportEntry, ModuleFormat, Options, TransformResult } from './types'
+import { optionsKey } from './serialize'
+import { detectDefaults, type Framework } from './detect'
+import type { DirOption, ImportEntry, ModuleFormat, Options, PresetName, TransformResult } from './types'
 import { createFilter, slash, stripQuery, writeIfChanged } from './utils'
 
-const SOURCE_RE = /\.(?:[cm]?[jt]sx?)$/
+const SOURCE_RE = /\.(?:[cm]?[jt]sx?|vue|svelte)$/
 const ALWAYS_EXCLUDE = [/[\\/]node_modules[\\/]/, /[\\/]\.git[\\/]/, /[\\/]\.next[\\/]/, /\.d\.[cm]?ts$/]
 
 function escapeRegExp(s: string): string {
@@ -20,7 +26,59 @@ function escapeRegExp(s: string): string {
 /** Matches any of `names` as a whole identifier. */
 export function namesPattern(names: Iterable<string>): RegExp | null {
   const list = [...names].sort((a, b) => b.length - a.length).map(escapeRegExp)
-  return list.length ? new RegExp(`(?<![\\w$])(?:${list.join('|')})(?![\\w$])`) : null
+  // Unicode-aware edges, so `Größe` is not found inside `MaxGröße`.
+  return list.length ? new RegExp(`(?<![\\p{ID_Continue}$\\u200C\\u200D])(?:${list.join('|')})(?![\\p{ID_Continue}$\\u200C\\u200D])`, 'u') : null
+}
+
+const ANALYSIS_CACHE_SIZE = 500
+
+/**
+ * Where the code proper starts: after a BOM, a hashbang, whitespace, comments and directives
+ * ('use client', "use strict"). Nothing in that part can reference an import.
+ */
+export function prologueEnd(code: string): number {
+  let i = code.charCodeAt(0) === 0xFEFF ? 1 : 0
+  if (code.startsWith('#!', i)) {
+    const nl = code.indexOf('\n', i)
+    if (nl === -1)
+      return code.length
+    i = nl + 1
+  }
+  while (i < code.length) {
+    const ch = code[i]!
+    if (/\s/.test(ch)) {
+      i++
+    }
+    else if (code.startsWith('//', i)) {
+      const nl = code.indexOf('\n', i)
+      if (nl === -1)
+        return code.length
+      i = nl + 1
+    }
+    else if (code.startsWith('/*', i)) {
+      const end = code.indexOf('*/', i + 2)
+      if (end === -1)
+        return i // unterminated: let the parser report it
+      i = end + 2
+    }
+    else if (ch === '\'' || ch === '"') {
+      // A directive: a plain string on its own, then `;`, a line break or the end.
+      const close = code.indexOf(ch, i + 1)
+      const body = close === -1 ? '' : code.slice(i + 1, close)
+      if (close === -1 || /[\\\n\r]/.test(body))
+        return i
+      const after = code.slice(close + 1).match(/^[ \t]*(?:;|\r?\n|\/\/|\/\*|$)/)
+      if (!after)
+        return i // `'a' + useState`: an expression, not a directive
+      i = close + 1
+      if (code[i] === ';')
+        i++
+    }
+    else {
+      return i
+    }
+  }
+  return i
 }
 
 function entryKey(e: ImportEntry): string {
@@ -75,10 +133,21 @@ export interface TransformOptions {
 
 export class AutoImportContext {
   readonly root: string
+  /** The options in effect: what you passed, plus what `detect` filled in. */
   readonly options: Options
+  /** What `detect` filled in (`null` for the parts you set yourself), or `null` when nothing was detected. */
+  readonly detected: { framework: Framework, imports: PresetName[] | null, dirs: DirOption[] | null } | null
   readonly dtsFile: string | null
   readonly registryFile: string | null
   readonly eslintFile: string | null
+  /**
+   * A file that changes exactly when the set of auto-importable names changes: the .d.ts
+   * (or the registry / ESLint file), else a small file in the OS temp folder.
+   * webpack, Rspack and Turbopack make every transformed module depend on it, so a new
+   * component rebuilds the files that use it. Other processes with the same config
+   * rescan when they see it change.
+   */
+  readonly stampFile: string
   /**
    * Rescan `dirs` when the last scan is older than this (ms). Bundler plugins
    * rescan on watcher events instead and leave this at Infinity.
@@ -92,15 +161,31 @@ export class AutoImportContext {
   private filter: (id: string) => boolean
   private all = new Map<string, ImportEntry>()
   private values = new Map<string, ImportEntry>()
-  private pattern: RegExp | null = null
+  /** Every value name, as a global (`g`) regex for `mayNeedImports`. */
+  private scanPattern: RegExp | null = null
+  private analyses = new Map<string, Analysis | null>()
   private signature: string | null = null
   private dirty = true
   private lastRefresh = 0
+  private stampMtime = -1
   private warned = new Set<string>()
 
-  constructor(options: Options = {}) {
+  constructor(givenOptions: Options = {}) {
+    this.root = slash(resolve(givenOptions.root ?? process.cwd()))
+    // Fill in only what was left out: `imports: []` or `dirs: []` keeps that part empty.
+    const wantsDetect = givenOptions.detect !== false && (givenOptions.imports === undefined || givenOptions.dirs === undefined)
+    const detected = wantsDetect ? detectDefaults(this.root) : null
+    this.detected = detected && {
+      framework: detected.framework,
+      imports: givenOptions.imports === undefined ? detected.imports : null,
+      dirs: givenOptions.dirs === undefined ? detected.dirs : null,
+    }
+    const options: Options = {
+      ...givenOptions,
+      imports: givenOptions.imports ?? this.detected?.imports ?? undefined,
+      dirs: givenOptions.dirs ?? this.detected?.dirs ?? undefined,
+    }
     this.options = options
-    this.root = slash(resolve(options.root ?? process.cwd()))
     const has = (file: string): boolean => existsSync(resolve(this.root, file))
     // TypeScript project, JS project with editor config, or TypeScript installed (tsconfig may come later).
     const wantsTypes = has('tsconfig.json') || has('jsconfig.json') || has('node_modules/typescript/package.json')
@@ -110,6 +195,8 @@ export class AutoImportContext {
     this.dtsFile = outputPath(options.dts, wantsTypes, this.root, () => `${base}auto-imports.d.ts`)
     this.registryFile = outputPath(options.registry, false, this.root, () => `${base}auto-imports.registry.${isTs ? 'ts' : 'js'}`)
     this.eslintFile = outputPath(options.eslintGlobals, false, this.root, () => '.eslint-auto-import.json')
+    const configHash = createHash('sha256').update(`${this.root}\n${optionsKey(options)}`).digest('hex').slice(0, 16)
+    this.stampFile = this.dtsFile ?? this.registryFile ?? this.eslintFile ?? slash(join(tmpdir(), 'auto-import', `${configHash}.stamp`))
 
     const { custom, preset } = resolveImports(options.imports)
     this.custom = custom
@@ -172,18 +259,39 @@ export class AutoImportContext {
     this.dirty = true
   }
 
-  /** Rescan if a watcher reported changes, or if the last scan is older than `staleAfter`. */
+  /**
+   * Rescan if a watcher reported changes, if another process rewrote `stampFile`
+   * (a new name it found), or if the last scan is older than `staleAfter`.
+   */
   refreshIfNeeded(): boolean {
+    // A generated file could not be written last time (a Windows lock): try again, at most every 2s.
+    if (this.writeFailedAt && Date.now() - this.writeFailedAt > 2000)
+      this.writeFiles()
+    const mtime = this.stampMtimeOnDisk()
+    if (mtime !== this.stampMtime) {
+      this.stampMtime = mtime
+      this.dirty = true
+    }
     if (this.dirty || Date.now() - this.lastRefresh > this.staleAfter)
       return this.refresh()
     return false
   }
 
+  private stampMtimeOnDisk(): number {
+    try {
+      return statSync(this.stampFile).mtimeMs
+    }
+    catch {
+      return -1
+    }
+  }
+
   /**
    * Rebuild the name table from imports + dirs. Writes the .d.ts / registry / ESLint
    * file when something changed. Returns true when the table changed.
+   * `write: false` only builds the table (the ESLint helper, `doctor`).
    */
-  refresh(): boolean {
+  refresh({ write = true }: { write?: boolean } = {}): boolean {
     this.dirty = false
     this.lastRefresh = Date.now()
     const scanned = this.scanner?.scan() ?? []
@@ -193,6 +301,11 @@ export class AutoImportContext {
     for (const entry of [...this.custom, ...scanned, ...this.preset]) {
       if (ignore.has(entry.as))
         continue
+      // Your own `imports` map may shadow a global on purpose; a file in `dirs` never does.
+      if (entry.file && isGlobalName(entry.as)) {
+        this.warn(`"${entry.as}" from ${entry.origin} is not auto-imported: it would replace the global ${entry.as} in every file. Rename the export, or import it by hand.`)
+        continue
+      }
       const existing = all.get(entry.as)
       if (!existing) {
         all.set(entry.as, entry)
@@ -209,24 +322,47 @@ export class AutoImportContext {
     this.signature = signature
     this.all = all
     this.values = new Map([...all].filter(([, e]) => !e.type))
-    this.pattern = namesPattern(this.values.keys())
-    this.writeFiles()
+    const pattern = namesPattern(this.values.keys())
+    this.scanPattern = pattern && new RegExp(pattern.source, 'gu')
+    if (write)
+      this.writeFiles()
     return true
   }
 
   /** Files the last `writeFiles()` actually changed on disk. */
   lastWritten: string[] = []
+  private writeFailedAt = 0
 
   /** Write the .d.ts, registry and ESLint globals (only the ones that are enabled and changed). */
   writeFiles(): string[] {
+    this.writeFailedAt = 0
     const written: string[] = []
     const entries = this.entries
-    if (this.dtsFile && writeIfChanged(this.dtsFile, generateDts(entries, this.dtsFile)))
-      written.push(this.dtsFile)
-    if (this.registryFile && writeIfChanged(this.registryFile, generateRegistry(entries, this.registryFile)))
-      written.push(this.registryFile)
-    if (this.eslintFile && writeIfChanged(this.eslintFile, generateEslintGlobals(entries)))
-      written.push(this.eslintFile)
+    // A read-only file system (a production container, say) must not stop the build or the server:
+    // the files are only for editors and linters, so warn and go on.
+    const write = (file: string | null, content: () => string): void => {
+      if (!file)
+        return
+      try {
+        if (writeIfChanged(file, content()))
+          written.push(file)
+      }
+      catch (error) {
+        this.writeFailedAt = Date.now()
+        this.warn(`Could not write ${file}: ${(error as Error).message}`)
+      }
+    }
+    write(this.dtsFile, () => generateDts(entries, this.dtsFile!))
+    write(this.registryFile, () => generateRegistry(entries, this.registryFile!))
+    write(this.eslintFile, () => generateEslintGlobals(entries))
+    // No generated file to use as the stamp: keep a separate one up to date (not reported in `written`).
+    if (![this.dtsFile, this.registryFile, this.eslintFile].includes(this.stampFile)) {
+      try {
+        writeIfChanged(this.stampFile, `${createHash('sha256').update(this.signature ?? '').digest('hex')}\n`)
+      }
+      catch {}
+    }
+    this.stampMtime = this.stampMtimeOnDisk()
     this.lastWritten = written
     return written
   }
@@ -236,6 +372,11 @@ export class AutoImportContext {
    * Imports go on the first line (after any hashbang or 'use client'), so line numbers do not move.
    */
   transform(code: string, id: string, options: TransformOptions = {}): TransformResult | null {
+    if (SFC_RE.test(stripQuery(id))) {
+      if (this.signature === null)
+        this.refresh()
+      return this.mayNeedImports(code) ? transformSfc(this, code, stripQuery(id)) : null
+    }
     const plan = this.plan(code, id, options)
     if (!plan)
       return null
@@ -255,11 +396,11 @@ export class AutoImportContext {
   plan(code: string, id: string, options: TransformOptions = {}): ImportPlan | null {
     if (this.signature === null)
       this.refresh()
-    if (!this.pattern || !this.pattern.test(code))
+    if (!this.mayNeedImports(code))
       return null
 
     const file = stripQuery(id)
-    const analysis = analyze(code, file)
+    const analysis = this.analyzeCached(code, file)
     if (!analysis)
       return null
 
@@ -288,11 +429,67 @@ export class AutoImportContext {
     }
   }
 
+  /**
+   * A cheap text check before the full parse: could this file use one of the names as a value?
+   * It only rules out what is certain, so it never skips a file that needs an import:
+   * - the start of the file: a hashbang, comments, and directives such as 'use client';
+   * - a name right after a single `.` on the same line, like `list.join()` or `promise.then`,
+   *   which is a property (but `...name` is a spread, so it counts).
+   * Matches inside strings and comments further down still count: telling those apart from
+   * JSX text and regular expressions would need the parser.
+   */
+  mayNeedImports(code: string): boolean {
+    if (this.signature === null)
+      this.refresh()
+    const pattern = this.scanPattern
+    if (!pattern)
+      return false
+    pattern.lastIndex = prologueEnd(code)
+    for (let m = pattern.exec(code); m; m = pattern.exec(code)) {
+      // Only on the same line: in `// see the docs.\nuseState()` the dot belongs to a comment.
+      let i = m.index - 1
+      while (i >= 0 && (code[i] === ' ' || code[i] === '\t'))
+        i--
+      const isProperty = code[i] === '.' && !(code[i - 1] === '.' && code[i - 2] === '.')
+      if (!isProperty)
+        return true
+    }
+    return false
+  }
+
+  /** Bundlers often transform the same file twice (client and server, client and SSR): parse it once. */
+  /** Parse and analyse a file (cached by content). */
+  analyze(code: string, file: string): Analysis | null {
+    return this.analyzeCached(code, file)
+  }
+
+  private analyzeCached(code: string, file: string): Analysis | null {
+    const key = `${file}\0${createHash('sha1').update(code).digest('base64')}`
+    if (this.analyses.has(key)) {
+      const hit = this.analyses.get(key)!
+      // Move to the end: the oldest entries are dropped first.
+      this.analyses.delete(key)
+      this.analyses.set(key, hit)
+      return hit
+    }
+    const analysis = analyze(code, file)
+    this.analyses.set(key, analysis)
+    if (this.analyses.size > ANALYSIS_CACHE_SIZE)
+      this.analyses.delete(this.analyses.keys().next().value!)
+    return analysis
+  }
+
+  /** Every warning so far (conflicts, skipped names, failed writes), also when `silent`. */
+  get diagnostics(): string[] {
+    return [...this.warned]
+  }
+
   private warn(message: string): void {
-    if (this.options.silent || this.warned.has(message))
+    if (this.warned.has(message))
       return
     this.warned.add(message)
-    console.warn(`[auto-import] ${message}`)
+    if (!this.options.silent)
+      console.warn(`[auto-import] ${message}`)
   }
 }
 

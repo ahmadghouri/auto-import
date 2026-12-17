@@ -9,6 +9,7 @@ interface LoaderContext {
   resourcePath: string
   getOptions?: () => unknown
   query?: unknown
+  addDependency?: (file: string) => void
   callback: (error: Error | null, code?: string, map?: object) => void
 }
 
@@ -30,7 +31,12 @@ export default function autoImportLoader(this: LoaderContext, source: string): v
 
   try {
     ctx.refreshIfNeeded()
-    const result = ctx.shouldTransform(this.resourcePath) ? ctx.transform(source, this.resourcePath) : null
+    const include = ctx.shouldTransform(this.resourcePath)
+    // `withAutoImport()` watches `dirs` and rewrites the stamp file (the .d.ts by default) when
+    // a name appears or disappears; depending on it makes Turbopack run this loader again.
+    if (include)
+      this.addDependency?.(ctx.stampFile)
+    const result = include ? ctx.transform(source, this.resourcePath) : null
     if (!result) {
       this.callback(null, source)
       return

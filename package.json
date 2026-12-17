@@ -131,6 +131,30 @@
         "default": "./dist/babel.cjs"
       }
     },
+    "./eslint": {
+      "import": {
+        "types": "./dist/eslint.d.mts",
+        "default": "./dist/eslint.mjs"
+      },
+      "require": {
+        "types": "./dist/eslint.d.cts",
+        "default": "./dist/eslint.cjs"
+      }
+    },
+    "./bun": {
+      "import": {
+        "types": "./dist/bun.d.mts",
+        "default": "./dist/bun.mjs"
+      },
+      "require": {
+        "types": "./dist/bun.d.cts",
+        "default": "./dist/bun.cjs"
+      }
+    },
+    "./bun-register": {
+      "types": "./dist/bun-register.d.mts",
+      "default": "./dist/bun-register.mjs"
+    },
     "./register": {
       "types": "./dist/register.d.mts",
       "default": "./dist/register.mjs"
@@ -144,16 +168,17 @@
     "auto-import": "dist/cli.mjs"
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "engines": {
-    "node": ">=22.15"
+    "node": ">=22.18"
   },
   "publishConfig": {
     "access": "public"
   },
   "scripts": {
-    "build": "node -e \"require(`node:fs`).rmSync(`dist`,{recursive:true,force:true})\" && tsdown --log-level warn",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsdown --log-level warn",
     "dev": "tsdown --watch",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json",
@@ -167,18 +192,66 @@
     "tinyglobby": "^0.2.17",
     "unplugin": "^3.8.0"
   },
+  "peerDependencies": {
+    "@babel/core": "*",
+    "@rspack/core": "*",
+    "esbuild": "*",
+    "next": "*",
+    "rolldown": "*",
+    "rollup": "*",
+    "vite": "*",
+    "webpack": "*"
+  },
+  "peerDependenciesMeta": {
+    "vite": {
+      "optional": true
+    },
+    "webpack": {
+      "optional": true
+    },
+    "@rspack/core": {
+      "optional": true
+    },
+    "rollup": {
+      "optional": true
+    },
+    "rolldown": {
+      "optional": true
+    },
+    "esbuild": {
+      "optional": true
+    },
+    "next": {
+      "optional": true
+    },
+    "@babel/core": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@babel/core": "^7.29.20",
     "@babel/preset-env": "^7.29.20",
+    "@rspack/core": "^2.3.7",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@types/node": "^26.6.12",
     "@types/picomatch": "^4.0.3",
     "@types/react": "^19.3.4",
+    "@vitejs/plugin-vue": "^6.1.1",
     "babel-plugin-jest-hoist": "^30.5.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
     "express": "^5.3.0",
+    "pinia": "^4.1.1",
     "react": "^19.3.1",
+    "rolldown": "^1.2.19",
+    "rollup": "^5.0.2",
+    "svelte": "^5.61.1",
     "tsdown": "^0.22.14",
     "typescript": "^7.0.2",
     "vite": "^8.4.4",
-    "vitest": "^4.1.12"
+    "vitest": "^4.1.12",
+    "vue": "^3.5.47",
+    "vue-router": "^5.7.3",
+    "webpack": "^5.113.0"
   }
 }

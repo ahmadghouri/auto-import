@@ -6,6 +6,7 @@ import { loadConfigSync } from './core/config'
 import { AutoImportContext, changedNames, namesPattern, snapshot } from './core/context'
 import type { Options } from './core/types'
 import { slash } from './core/utils'
+import { type DirWatcher, watchDirs } from './core/watch'
 
 interface ViteModuleNode { file?: string | null }
 interface ViteModuleGraph {
@@ -35,6 +36,22 @@ export const unpluginFactory: UnpluginFactory<Options | undefined> = (rawOptions
       ctx = new AutoImportContext(optionsFor(root))
   }
 
+  // webpack/Rspack only watch files that are already in the module graph, so a new component
+  // goes unnoticed until something imports it. Watch `dirs` ourselves while in watch mode:
+  // a rescan that finds new names rewrites the stamp file, which webpack does watch.
+  let watcher: DirWatcher | null = null
+  const onWatchRun = (): void => {
+    ctx.markDirty()
+    watcher ??= watchDirs(ctx.root, ctx.options.dirs ?? [], () => {
+      ctx.markDirty()
+      ctx.refresh()
+    }, { persistent: false })
+  }
+  const stopWatching = (): void => {
+    watcher?.close()
+    watcher = null
+  }
+
   return {
     name: 'auto-import',
     // Run before TypeScript/JSX are compiled away, on the code you wrote.
@@ -50,6 +67,12 @@ export const unpluginFactory: UnpluginFactory<Options | undefined> = (rawOptions
 
     transform(code, id) {
       ctx.refreshIfNeeded()
+      // webpack/Rspack cache each module until one of its dependencies changes. The stamp file
+      // changes when a name appears or disappears, so a file that uses a component created
+      // while the dev server runs is transformed again without being saved.
+      const framework = this.getNativeBuildContext?.().framework
+      if (framework === 'webpack' || framework === 'rspack')
+        this.addWatchFile(ctx.stampFile)
       const result = ctx.transform(code, id)
       return result ? { code: result.code, map: result.map } : undefined
     },
@@ -108,11 +131,13 @@ export const unpluginFactory: UnpluginFactory<Options | undefined> = (rawOptions
     },
 
     webpack(compiler) {
-      compiler.hooks.watchRun.tap('auto-import', () => ctx.markDirty())
+      compiler.hooks.watchRun.tap('auto-import', () => onWatchRun())
+      compiler.hooks.watchClose.tap('auto-import', () => stopWatching())
     },
 
     rspack(compiler) {
-      compiler.hooks.watchRun.tap('auto-import', () => ctx.markDirty())
+      compiler.hooks.watchRun.tap('auto-import', () => onWatchRun())
+      compiler.hooks.watchClose.tap('auto-import', () => stopWatching())
     },
 
     // Rollup / Rolldown / esbuild watch mode: rescan on each rebuild.

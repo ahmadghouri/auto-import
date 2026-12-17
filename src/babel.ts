@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { loadConfigSync } from './core/config'
 import { AutoImportContext } from './core/context'
+import { optionsKey } from './core/serialize'
 import type { ModuleFormat, Options } from './core/types'
 
 interface BabelApi {
@@ -37,7 +38,7 @@ const RESCAN_MS = 1000
 
 function getContext(options: Options, cwd: string): AutoImportContext {
   const explicit = Object.keys(options).length > 0
-  const key = `${cwd}\n${explicit ? JSON.stringify(options) : '<config file>'}`
+  const key = `${cwd}\n${explicit ? optionsKey(options) : '<config file>'}`
   let ctx = contexts.get(key)
   if (!ctx) {
     const { configFile: _configFile, ...fromFile } = explicit ? { configFile: null } : loadConfigSync(cwd)
